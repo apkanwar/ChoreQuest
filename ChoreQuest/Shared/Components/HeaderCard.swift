@@ -26,6 +26,8 @@ struct HeaderCard: View {
                     .foregroundStyle(.white)
                     .contentTransition(.numericText())
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .minimumScaleFactor(0.8)
                     .allowsTightening(true)
 
                 HStack(spacing: 0) {
@@ -76,5 +78,6 @@ struct HeaderCard: View {
         .environmentObject(session)
 }
 #endif
+
 
 

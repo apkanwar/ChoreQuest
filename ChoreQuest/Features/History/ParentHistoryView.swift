@@ -1,5 +1,9 @@
 import SwiftUI
 
+#if canImport(UIKit)
+import UIKit
+#endif
+
 struct ParentHistoryView: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @EnvironmentObject private var familyVM: FamilyViewModel
@@ -104,7 +108,19 @@ struct ParentHistoryView: View {
                 Text("Are you sure you want to reverse this history entry?")
             }
             .task { if !isPreview { await reloadAll() } }
-            .refreshable { if !isPreview { await reloadAll() } }
+            .refreshable {
+                #if canImport(UIKit)
+                await MainActor.run {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+                #endif
+                if !isPreview { await reloadAll() }
+                #if canImport(UIKit)
+                await MainActor.run {
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                }
+                #endif
+            }
             .overlay(alignment: .top) {
                 if showToast {
                     toastView

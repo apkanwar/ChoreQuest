@@ -7,7 +7,7 @@ struct AppRootView: View {
         Group {
             switch session.state {
             case .loading:
-                SplashView()
+                AppSplashView()
             case .unauthenticated:
                 AuthenticationView()
             case let .profileSetup(user):

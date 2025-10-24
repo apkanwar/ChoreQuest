@@ -1,7 +1,11 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct RewardsHomeView: View {
     @EnvironmentObject private var viewModel: RewardsViewModel
+    @EnvironmentObject private var session: AppSessionViewModel
 
     @State private var selectedReward: Reward?
     @State private var isSelectingForDeletion = false
@@ -44,6 +48,19 @@ struct RewardsHomeView: View {
                 Text("This will remove \(selectedRewardIDs.count) reward\(selectedRewardIDs.count == 1 ? "" : "s").")
             }
             .toolbar { toolbar }
+            .refreshable {
+                #if canImport(UIKit)
+                await MainActor.run {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+                #endif
+                await session.refreshFamilyFromServer()
+                #if canImport(UIKit)
+                await MainActor.run {
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                }
+                #endif
+            }
         }
     }
 }

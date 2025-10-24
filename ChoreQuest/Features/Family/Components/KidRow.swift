@@ -21,7 +21,7 @@ struct KidRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(kid.name)
                     .font(.headline)
-                Text("\(kid.coins) coins saved")
+                Text("\(kid.coins) Stars Saved")
                     .foregroundStyle(.secondary)
                     .font(.subheadline)
             }

@@ -18,10 +18,10 @@ struct KidMainView: View {
             }
 
             NavigationStack {
-                LeaderboardScreen()
+                KidsStats()
             }
             .tabItem {
-                Label("Leaderboard", systemImage: "trophy")
+                Label("Stats", systemImage: "trophy")
             }
         }
     }

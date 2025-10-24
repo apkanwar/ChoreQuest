@@ -92,63 +92,12 @@ private extension LeaderboardCard {
     }
 }
 
-struct KidsLeaderboardView: View {
-    let kids: [LeaderboardItem]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AppSpacing.section) {
-            AppSectionHeader(title: "Kid Standings")
-            if kids.isEmpty {
-                ContentUnavailableView("No data", systemImage: "person.3")
-                    .frame(maxWidth: .infinity)
-            } else {
-                ForEach(kids) { kid in
-                    HStack(spacing: 12) {
-                        Circle()
-                            .fill(kid.color.opacity(0.3))
-                            .frame(width: 40, height: 40)
-                            .overlay(
-                                Text(String(kid.name.prefix(1)).uppercased())
-                                    .font(.headline.bold())
-                                    .foregroundColor(kid.color)
-                            )
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(kid.name)
-                                .font(.headline)
-                            HStack(spacing: 12) {
-                                Label("\(kid.current)", systemImage: "star.fill")
-                                    .foregroundStyle(.yellow)
-                                Label("Lifetime: \(kid.lifetime)", systemImage: "clock")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .font(.caption)
-                        }
-                        Spacer()
-                    }
-                    .appRowBackground(color: kid.color.opacity(0.15))
-                }
-            }
-        }
-    }
-}
-
 #if DEBUG
 #Preview("Leaderboard Card") {
     LeaderboardCard(items: [
         LeaderboardItem(name: "Alex", current: 20, lifetime: 50, color: .blue),
         LeaderboardItem(name: "Bella", current: 15, lifetime: 40, color: .pink),
         LeaderboardItem(name: "Charlie", current: 10, lifetime: 30, color: .green)
-    ])
-    .padding()
-    .background(AppColors.background)
-}
-
-#Preview("Kids Leaderboard View") {
-    KidsLeaderboardView(kids: [
-        LeaderboardItem(name: "Alex", current: 20, lifetime: 50, color: .blue),
-        LeaderboardItem(name: "Bella", current: 15, lifetime: 40, color: .pink),
-        LeaderboardItem(name: "Charlie", current: 10, lifetime: 30, color: .green),
-        LeaderboardItem(name: "Diana", current: 8, lifetime: 25, color: .purple)
     ])
     .padding()
     .background(AppColors.background)

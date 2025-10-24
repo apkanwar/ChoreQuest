@@ -170,6 +170,13 @@ final class AppSessionViewModel: ObservableObject {
         Task { await loadFamilyData(familyId: familyId) }
     }
 
+    /// Force-refresh family snapshot from the server and update local view models.
+    /// Use this when you need the latest coins/chores/rewards immediately.
+    func refreshFamilyFromServer() async {
+        guard let familyId = self.profile?.familyId else { return }
+        await loadFamilyData(familyId: familyId)
+    }
+
     func signOut() {
         do {
             try authService.signOut()
@@ -266,6 +273,31 @@ final class AppSessionViewModel: ObservableObject {
                 self.errorMessage = "Unable to identify the kid account for this reward redemption."
             }
             return
+        }
+        // Prevent submitting a reward request that would exceed available coins considering pending requests
+        if let familyId = self.profile?.familyId {
+            do {
+                let submissions = try await self.firestoreService.fetchSubmissions(familyId: familyId)
+                let pendingCost = submissions
+                    .filter { $0.type == .reward && $0.status == .pending && $0.kidUid == resolvedKidUid }
+                    .compactMap { $0.rewardCost }
+                    .reduce(0, +)
+                let currentCoins = self.familyViewModel.kids.first(where: { $0.name == kidName })?.coins ?? 0
+                let available = max(0, currentCoins - pendingCost)
+                if reward.cost > available {
+                    await MainActor.run {
+                        self.errorMessage = "Not enough stars available after pending requests."
+                    }
+                    return
+                }
+            } catch {
+                // If we can't fetch submissions, fall back to a strict local check
+                let currentCoins = self.familyViewModel.kids.first(where: { $0.name == kidName })?.coins ?? 0
+                if reward.cost > currentCoins {
+                    await MainActor.run { self.errorMessage = "Not enough stars to redeem this reward." }
+                    return
+                }
+            }
         }
         await setProcessing(true)
         do {
@@ -815,3 +847,4 @@ final class PreviewAuthService: AuthService {
     func signOut() throws {}
 }
 #endif
+

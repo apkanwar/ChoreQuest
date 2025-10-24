@@ -1,5 +1,9 @@
 import SwiftUI
 
+#if canImport(UIKit)
+import UIKit
+#endif
+
 struct KidRewardsView: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @EnvironmentObject private var rewardsVM: RewardsViewModel
@@ -73,6 +77,20 @@ struct KidRewardsView: View {
             rewardDetail(for: reward)
         }
         .task { await reloadPending() }
+        .refreshable {
+            #if canImport(UIKit)
+            await MainActor.run {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            #endif
+            await session.refreshFamilyFromServer()
+            await reloadPending()
+            #if canImport(UIKit)
+            await MainActor.run {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
+            #endif
+        }
     }
 }
 
@@ -168,7 +186,18 @@ private extension KidRewardsView {
         familyVM.kids.first(where: { $0.name == kidName })?.coins ?? 0
     }
 
-    func canAfford(_ reward: Reward) -> Bool { currentCoins >= reward.cost }
+    var pendingCost: Int {
+        pendingRewards
+            .filter { $0.type == .reward && $0.status == .pending }
+            .compactMap { $0.rewardCost }
+            .reduce(0, +)
+    }
+
+    var availableCoins: Int {
+        max(0, currentCoins - pendingCost)
+    }
+
+    func canAfford(_ reward: Reward) -> Bool { availableCoins >= reward.cost }
 
     func redeem(_ reward: Reward) {
         guard canAfford(reward) else {
@@ -178,6 +207,7 @@ private extension KidRewardsView {
         Task {
             await MainActor.run { isRedeeming = true }
             await session.redeemRewardAsCurrentKid(reward)
+            await reloadPending()
             await MainActor.run { isRedeeming = false }
         }
     }
@@ -286,4 +316,3 @@ private struct KidRewardTile: View {
         .environmentObject(familyVM)
 }
 #endif
-

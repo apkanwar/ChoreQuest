@@ -755,13 +755,20 @@ final class FirebaseFirestoreService: FirestoreService {
             targetRef = doc.reference
         }
 
-        let snapshot = try await targetRef.getDocument()
-        guard let data = snapshot.data() else { return }
-        let currentCoins = data["coins"] as? Int ?? 0
-        try await targetRef.setData([
-            "coins": currentCoins + delta,
-            "updatedAt": FieldValue.serverTimestamp()
-        ], merge: true)
+        try await db.runTransaction { txn, errorPointer -> Any? in
+            do {
+                let snap = try txn.getDocument(targetRef)
+                guard var data = snap.data() else { return nil }
+                let current = data["coins"] as? Int ?? 0
+                let newValue = max(0, current + delta)
+                data["coins"] = newValue
+                data["updatedAt"] = FieldValue.serverTimestamp()
+                txn.setData(data, forDocument: targetRef, merge: true)
+            } catch {
+                errorPointer?.pointee = error as NSError
+            }
+            return nil
+        }
     }
 
     func cancelPendingSubmission(familyId: String, submissionId: UUID, requesterUid: String) async throws {
@@ -1138,7 +1145,7 @@ final class MockFirestoreService: FirestoreService {
         }
 
         var kid = snapshot.kids[kidIndex]
-        kid.coins += delta
+        kid.coins = max(0, kid.coins + delta)
         snapshot.kids[kidIndex] = kid
         storedFamilyData[familyId] = snapshot
 
@@ -1231,7 +1238,7 @@ final class MockFirestoreService: FirestoreService {
         }
         if let idx = targetIndex {
             var kid = snapshot.kids[idx]
-            kid.coins += delta
+            kid.coins = max(0, kid.coins + delta)
             snapshot.kids[idx] = kid
             storedFamilyData[familyId] = snapshot
         }
@@ -1252,3 +1259,4 @@ final class MockFirestoreService: FirestoreService {
         return String((0..<length).compactMap { _ in characters.randomElement() })
     }
 }
+

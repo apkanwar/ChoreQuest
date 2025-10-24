@@ -4,10 +4,18 @@ import UIKit
 #endif
 
 struct SplashView: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         ZStack {
-            Color(.systemBackground)
-                .ignoresSafeArea()
+            LinearGradient(
+                colors: colorScheme == .dark
+                    ? [Color(.black), Color(.systemGray6)]
+                    : [Color(.systemBackground), Color(.secondarySystemBackground)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
 
             VStack(spacing: 48) {
                 AppIconView(size: 128)
@@ -76,3 +84,4 @@ private enum AppIconProvider {
     SplashView()
 }
 #endif
+

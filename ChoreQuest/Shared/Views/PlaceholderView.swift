@@ -9,6 +9,8 @@ struct PlaceholderView: View {
     @State private var isPresentingNotifications = false
     @EnvironmentObject private var session: AppSessionViewModel
     @EnvironmentObject private var family: FamilyViewModel
+    @EnvironmentObject private var chores: ChoresViewModel
+    @EnvironmentObject private var rewards: RewardsViewModel
 
     var body: some View {
         NavigationStack {
@@ -25,6 +27,8 @@ struct PlaceholderView: View {
                     ParentHistoryView()
                         .environmentObject(session)
                         .environmentObject(family)
+                        .environmentObject(chores)
+                        .environmentObject(rewards)
                 }
                 .sheet(isPresented: $isPresentingSubmissions) {
                     ParentSubmissionsReviewView()
@@ -127,8 +131,12 @@ private extension PlaceholderView {
 #Preview("Kid Placeholder – Rewards") {
     let familyVM = FamilyViewModel(kids: [Kid(name: "Kenny Kid", coins: 12)])
     let session = AppSessionViewModel.previewKidSession(familyName: "Williams")
+    let choresVM = ChoresViewModel()
+    let rewardsVM = RewardsViewModel()
     return PlaceholderView(title: "Rewards")
         .environmentObject(session)
         .environmentObject(familyVM)
+        .environmentObject(choresVM)
+        .environmentObject(rewardsVM)
 }
 #endif

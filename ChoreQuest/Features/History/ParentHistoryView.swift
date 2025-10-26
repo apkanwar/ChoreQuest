@@ -7,6 +7,8 @@ import UIKit
 struct ParentHistoryView: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @EnvironmentObject private var familyVM: FamilyViewModel
+    @EnvironmentObject private var choresVM: ChoresViewModel
+    @EnvironmentObject private var rewardsVM: RewardsViewModel
 
     @State private var entries: [HistoryEntry] = []
     @State private var selectedType: HistoryType? = nil
@@ -121,6 +123,12 @@ struct ParentHistoryView: View {
                 }
                 #endif
             }
+            .onReceive(choresVM.$chores) { _ in
+                refreshEntryIcons()
+            }
+            .onReceive(rewardsVM.$rewards) { _ in
+                refreshEntryIcons()
+            }
             .overlay(alignment: .top) {
                 if showToast {
                     toastView
@@ -213,6 +221,7 @@ private extension ParentHistoryView {
             Picker("Type", selection: $selectedType) {
                 Text("Type").tag(HistoryType?.none)
                 Text("Chores").tag(Optional(HistoryType.choreCompleted))
+                Text("Punishments").tag(Optional(HistoryType.choreMissed))
                 Text("Rewards").tag(Optional(HistoryType.rewardRedeemed))
             }
             .pickerStyle(.menu)
@@ -236,6 +245,45 @@ private extension ParentHistoryView {
             let matchesKid = selectedKid == "Child" || entry.kidName == selectedKid
             return matchesType && matchesKid
         }
+    }
+
+    func applyIconResolution(to rawEntries: [HistoryEntry]) -> [HistoryEntry] {
+        rawEntries.map { entry in
+            var mutable = entry
+            mutable.icon = resolvedIcon(for: entry)
+            return mutable
+        }
+    }
+
+    func refreshEntryIcons() {
+        entries = applyIconResolution(to: entries)
+    }
+
+    func resolvedIcon(for entry: HistoryEntry) -> String? {
+        if let icon = sanitizedIcon(entry.icon) {
+            return icon
+        }
+
+        switch entry.type {
+        case .choreCompleted, .choreMissed:
+            if let match = choresVM.chores.first(where: { $0.name == entry.title }) {
+                return sanitizedIcon(match.icon)
+            }
+        case .rewardRedeemed:
+            if let match = rewardsVM.rewards.first(where: { $0.name == entry.title }) {
+                return sanitizedIcon(match.icon)
+            }
+        case .penaltyReversed:
+            return nil
+        }
+        return nil
+    }
+
+    func sanitizedIcon(_ icon: String?) -> String? {
+        guard let icon = icon?.trimmingCharacters(in: .whitespacesAndNewlines), !icon.isEmpty else {
+            return nil
+        }
+        return icon
     }
 
     private var errorBinding: Binding<Bool> {
@@ -277,7 +325,7 @@ private extension ParentHistoryView {
         async let submissionsTask = fetchSubmissions()
         let (history, subs) = await (historyTask, submissionsTask)
         await MainActor.run {
-            entries = history
+            entries = applyIconResolution(to: history)
             submissions = subs
             isLoading = false
         }
@@ -517,6 +565,9 @@ private struct HistoryEntryRowView: View {
     }
 
     private var entryIcon: String {
+        if let icon = entry.icon?.trimmingCharacters(in: .whitespacesAndNewlines), !icon.isEmpty {
+            return icon
+        }
         switch entry.type {
         case .choreCompleted: return "✅"
         case .choreMissed: return "⚠️"

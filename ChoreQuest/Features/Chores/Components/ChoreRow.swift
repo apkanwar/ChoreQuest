@@ -79,7 +79,7 @@ struct ChoreRow: View {
     }
 
     private var metaLine: some View {
-        let assignee = chore.assignedTo.isEmpty ? "Unassigned" : chore.assignedTo.joined(separator: ", ")
+        let assignee = chore.assignedTo.isEmpty ? "N/A" : chore.assignedTo.joined(separator: ", ")
         let dateText = chore.dueDate.formatted(.dateTime.month(.abbreviated).day())
 
         return HStack(spacing: 10) {

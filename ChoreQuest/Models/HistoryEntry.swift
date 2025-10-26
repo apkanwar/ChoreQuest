@@ -23,6 +23,7 @@ struct HistoryEntry: Identifiable, Hashable, Codable {
     var kidId: String?
     let kidName: String
     let title: String
+    var icon: String?
     let amount: Int // positive for coins added, negative for coins spent
     let timestamp: Date
 
@@ -42,6 +43,7 @@ struct HistoryEntry: Identifiable, Hashable, Codable {
         type: HistoryType,
         kidName: String,
         title: String,
+        icon: String? = nil,
         amount: Int,
         timestamp: Date = Date(),
         submissionId: UUID? = nil,
@@ -59,6 +61,7 @@ struct HistoryEntry: Identifiable, Hashable, Codable {
         self.type = type
         self.kidName = kidName
         self.title = title
+        self.icon = icon
         self.amount = amount
         self.timestamp = timestamp
         self.submissionId = submissionId
@@ -79,8 +82,8 @@ struct HistoryEntry: Identifiable, Hashable, Codable {
 #if DEBUG
 extension HistoryEntry {
     static let previewList: [HistoryEntry] = [
-        HistoryEntry(type: .choreCompleted, kidName: "Kenny Kid", title: "Make Bed", amount: 10, submissionId: UUID(), photoURL: "https://example.com/photo.jpg", result: .approved, decidedByName: "Paula Parent"),
-        HistoryEntry(type: .rewardRedeemed, kidName: "Kenny Kid", title: "Movie Night", amount: 0, result: .rejected, decidedByName: "Paula Parent", note: "Already watched a movie")
+        HistoryEntry(type: .choreCompleted, kidName: "Kenny Kid", title: "Make Bed", icon: "🛏️", amount: 10, submissionId: UUID(), photoURL: "https://example.com/photo.jpg", result: .approved, decidedByName: "Paula Parent"),
+        HistoryEntry(type: .rewardRedeemed, kidName: "Kenny Kid", title: "Movie Night", icon: "🎬", amount: 0, result: .rejected, decidedByName: "Paula Parent", note: "Already watched a movie")
     ]
 }
 #endif

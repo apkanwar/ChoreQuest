@@ -51,7 +51,7 @@ private extension AddChoreSheet {
     var assigneesSection: some View {
         Section("Assign To") {
             if selectedAssignees.isEmpty {
-                Text("Currently unassigned")
+                Text("Currently Unassigned")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {

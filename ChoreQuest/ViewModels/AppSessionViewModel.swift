@@ -718,10 +718,11 @@ private extension AppSessionViewModel {
 
                     // Add history entry for missed chore
                     let dueText = DateFormatter.localizedString(from: chore.dueDate, dateStyle: .medium, timeStyle: .none)
-                   let entry = HistoryEntry(
-                       type: .choreMissed,
+                    let entry = HistoryEntry(
+                        type: .choreMissed,
                         kidName: kidName,
                         title: chore.name,
+                        icon: chore.icon,
                         amount: -chore.punishmentCoins,
                         note: "Missed due on \(dueText)",
                         kidId: kidId

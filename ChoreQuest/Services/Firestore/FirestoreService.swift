@@ -540,6 +540,7 @@ final class FirebaseFirestoreService: FirestoreService {
             "type": entry.type.rawValue,
             "kidName": entry.kidName,
             "title": entry.title,
+            "icon": entry.icon as Any,
 //            "details": entry.details, // Removed as per instructions
             "amount": entry.amount,
             "timestamp": Timestamp(date: entry.timestamp),
@@ -575,6 +576,7 @@ final class FirebaseFirestoreService: FirestoreService {
                 type: type,
                 kidName: kidName,
                 title: title,
+                icon: data["icon"] as? String,
                 amount: amount,
                 timestamp: ts,
                 submissionId: (data["submissionId"] as? String).flatMap(UUID.init(uuidString:)),
@@ -1158,6 +1160,7 @@ final class MockFirestoreService: FirestoreService {
             type: existing.type,
             kidName: existing.kidName,
             title: existing.title,
+            icon: existing.icon,
             amount: existing.amount,
             timestamp: existing.timestamp,
             submissionId: existing.submissionId,
@@ -1196,6 +1199,8 @@ final class MockFirestoreService: FirestoreService {
 
         let now = Date()
         var amount = 0
+        let snapshot = storedFamilyData[familyId]
+        var entryIcon: String?
 
         switch submission.type {
         case .chore:
@@ -1204,11 +1209,25 @@ final class MockFirestoreService: FirestoreService {
                 amount = coins
                 try await updateKidCoins(kidId: submission.kidUid, kidName: submission.kidName, delta: coins, familyId: familyId)
             }
+            if let choreId = submission.choreId,
+               let choreIcon = snapshot?.chores.first(where: { $0.id == choreId })?.icon {
+                entryIcon = choreIcon
+            } else if let choreName = submission.choreName,
+                      let choreIcon = snapshot?.chores.first(where: { $0.name == choreName })?.icon {
+                entryIcon = choreIcon
+            }
         case .reward:
             let cost = submission.rewardCost ?? 0
             if status == .approved {
                 amount = -cost
                 try await updateKidCoins(kidId: submission.kidUid, kidName: submission.kidName, delta: -cost, familyId: familyId)
+            }
+            if let rewardId = submission.rewardId,
+               let rewardIcon = snapshot?.rewards.first(where: { $0.id == rewardId })?.icon {
+                entryIcon = rewardIcon
+            } else if let rewardName = submission.rewardName,
+                      let rewardIcon = snapshot?.rewards.first(where: { $0.name == rewardName })?.icon {
+                entryIcon = rewardIcon
             }
         }
 
@@ -1216,6 +1235,7 @@ final class MockFirestoreService: FirestoreService {
             type: submission.type == .chore ? .choreCompleted : .rewardRedeemed,
             kidName: submission.kidName,
             title: submission.displayTitle,
+            icon: entryIcon,
             amount: amount,
             timestamp: now,
             submissionId: submission.id,
@@ -1259,4 +1279,3 @@ final class MockFirestoreService: FirestoreService {
         return String((0..<length).compactMap { _ in characters.randomElement() })
     }
 }
-

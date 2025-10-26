@@ -49,7 +49,7 @@ private extension EditChoreSheet {
     var assigneesSection: some View {
         Section("Assign To") {
             if draft.assignedTo.isEmpty {
-                Text("Currently unassigned")
+                Text("Currently Unassigned")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {

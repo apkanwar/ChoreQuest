@@ -707,8 +707,14 @@ private extension AppSessionViewModel {
                 // Apply penalty to each assigned kid and write history entries
                 for kidName in chore.assignedTo {
                     let kidId = familyViewModel.kids.first(where: { $0.name == kidName })?.id
-                    // Deduct punishment coins
-                    do { try await self.firestoreService.updateKidCoins(kidId: kidId, kidName: kidName, delta: -chore.punishmentCoins, familyId: familyId) } catch { /* non-fatal */ }
+                    let penalty = -chore.punishmentCoins
+                    // Deduct punishment coins and reflect the change locally so subsequent syncs don't restore the old value.
+                    do {
+                        try await self.firestoreService.updateKidCoins(kidId: kidId, kidName: kidName, delta: penalty, familyId: familyId)
+                        await MainActor.run {
+                            self.familyViewModel.addCoins(toKidNamed: kidName, delta: penalty)
+                        }
+                    } catch { /* non-fatal */ }
 
                     // Add history entry for missed chore
                     let dueText = DateFormatter.localizedString(from: chore.dueDate, dateStyle: .medium, timeStyle: .none)
@@ -847,4 +853,3 @@ final class PreviewAuthService: AuthService {
     func signOut() throws {}
 }
 #endif
-

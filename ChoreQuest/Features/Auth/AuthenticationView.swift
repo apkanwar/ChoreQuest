@@ -2,6 +2,47 @@ import SwiftUI
 
 struct AuthenticationView: View {
     @EnvironmentObject private var session: AppSessionViewModel
+    @State private var email = ""
+    @State private var password = ""
+    @State private var authMode: EmailAuthMode = .signIn
+    @FocusState private var focusedField: Field?
+
+    private enum Field {
+        case email
+        case password
+    }
+
+    private enum EmailAuthMode {
+        case signIn
+        case signUp
+
+        var title: String {
+            switch self {
+            case .signIn: return "Log In with Email"
+            case .signUp: return "Create Account"
+            }
+        }
+
+        var togglePrompt: String {
+            switch self {
+            case .signIn: return "Need an account?"
+            case .signUp: return "Already have an account?"
+            }
+        }
+
+        var toggleActionTitle: String {
+            switch self {
+            case .signIn: return "Sign Up"
+            case .signUp: return "Log In"
+            }
+        }
+    }
+
+    private var isEmailActionDisabled: Bool {
+        session.isProcessing ||
+        email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+        password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         VStack(spacing: 32) {
@@ -24,7 +65,7 @@ struct AuthenticationView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(FilledRoundedButtonStyle(background: .black, foreground: .white))
-                .disabled(true)
+                .disabled(session.isProcessing)
 
                 Button(action: session.signInWithGoogle) {
                     Label {
@@ -60,9 +101,88 @@ struct AuthenticationView: View {
             }
             .padding(.horizontal)
 
+            VStack(spacing: 16) {
+                Divider()
+                    .padding(.horizontal)
+
+                VStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextField("Email", text: $email)
+                            .textContentType(.emailAddress)
+                            .keyboardType(.emailAddress)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                            .focused($focusedField, equals: .email)
+                            .submitLabel(.next)
+                            .onSubmit { focusedField = .password }
+                            .textFieldStyle(.roundedBorder)
+
+                        SecureField("Password", text: $password)
+                            .textContentType(.password)
+                            .focused($focusedField, equals: .password)
+                            .submitLabel(authMode == .signIn ? .go : .join)
+                            .onSubmit(submitEmailAction)
+                            .textFieldStyle(.roundedBorder)
+                    }
+
+                    Button(action: submitEmailAction) {
+                        if session.isProcessing {
+                            ProgressView()
+                                .progressViewStyle(.circular)
+                                .tint(.white)
+                                .frame(maxWidth: .infinity)
+                        } else {
+                            Text(authMode.title)
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .buttonStyle(FilledRoundedButtonStyle(background: .accentColor, foreground: .white))
+                    .disabled(isEmailActionDisabled)
+
+                    Button(role: .cancel) {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            toggleAuthMode()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(authMode.togglePrompt)
+                                .foregroundStyle(.secondary)
+                            Text(authMode.toggleActionTitle)
+                                .fontWeight(.semibold)
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    if let message = session.errorMessage {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 4)
+                    }
+                }
+                .padding(.horizontal)
+            }
+
             Spacer()
         }
         .padding()
+    }
+
+    private func submitEmailAction() {
+        focusedField = nil
+        switch authMode {
+        case .signIn:
+            session.signInWithEmail(email, password: password)
+        case .signUp:
+            session.signUpWithEmail(email, password: password)
+        }
+    }
+
+    private func toggleAuthMode() {
+        authMode = authMode == .signIn ? .signUp : .signIn
+        session.clearError()
     }
 }
 
@@ -106,4 +226,3 @@ struct FilledRoundedButtonStyle: ButtonStyle {
         .environmentObject(rewardsVM)
 }
 #endif
-

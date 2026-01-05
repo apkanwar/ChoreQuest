@@ -6,6 +6,9 @@ import UIKit
 enum AuthError: LocalizedError {
     case notConfigured
     case cancelled
+    case invalidCredentials
+    case emailAlreadyInUse
+    case weakPassword
     case unknown
 
     var errorDescription: String? {
@@ -14,6 +17,12 @@ enum AuthError: LocalizedError {
             return "Firebase Auth is not configured. Install FirebaseAuth via Swift Package Manager and configure the app."
         case .cancelled:
             return "The sign-in request was cancelled."
+        case .invalidCredentials:
+            return "The email or password you entered is incorrect."
+        case .emailAlreadyInUse:
+            return "An account already exists with this email address."
+        case .weakPassword:
+            return "Choose a stronger password with at least six characters."
         case .unknown:
             return "An unknown error occurred during authentication."
         }
@@ -24,6 +33,8 @@ protocol AuthService {
     var currentUser: AuthenticatedUser? { get }
     func signInWithApple() async throws -> AuthenticatedUser
     func signInWithGoogle(presentingController: UIViewController?) async throws -> AuthenticatedUser
+    func signInWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser
+    func signUpWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser
     func signOut() throws
 }
 
@@ -52,11 +63,7 @@ final class FirebaseAuthService: NSObject, AuthService {
 
     var currentUser: AuthenticatedUser? {
         guard let user = Auth.auth().currentUser else { return nil }
-        return AuthenticatedUser(
-            id: user.uid,
-            displayName: user.displayName,
-            email: user.email
-        )
+        return AuthenticatedUser(id: user.uid, displayName: user.displayName, email: user.email)
     }
 
     func signInWithApple() async throws -> AuthenticatedUser {
@@ -85,12 +92,9 @@ final class FirebaseAuthService: NSObject, AuthService {
 
         let credentialFirebase = OAuthProvider.appleCredential(withIDToken: tokenString, rawNonce: nonce, fullName: delegate.credential?.fullName)
 
-        let authResult = try await Auth.auth().signIn(with: credentialFirebase)
-        return AuthenticatedUser(
-            id: authResult.user.uid,
-            displayName: authResult.user.displayName,
-            email: authResult.user.email
-        )
+        return try await authenticate {
+            try await Auth.auth().signIn(with: credentialFirebase)
+        }
     }
 
     func signInWithGoogle(presentingController: UIViewController?) async throws -> AuthenticatedUser {
@@ -107,15 +111,24 @@ final class FirebaseAuthService: NSObject, AuthService {
         guard let idToken = result.user.idToken?.tokenString else { throw AuthError.unknown }
         let credential = GoogleAuthProvider.credential(withIDToken: idToken, accessToken: result.user.accessToken.tokenString)
 
-        let authResult = try await Auth.auth().signIn(with: credential)
-        return AuthenticatedUser(
-            id: authResult.user.uid,
-            displayName: authResult.user.displayName,
-            email: authResult.user.email
-        )
+        return try await authenticate {
+            try await Auth.auth().signIn(with: credential)
+        }
 #else
         throw AuthError.notConfigured
 #endif
+    }
+
+    func signInWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser {
+        return try await authenticate {
+            try await Auth.auth().signIn(withEmail: email, password: password)
+        }
+    }
+
+    func signUpWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser {
+        return try await authenticate {
+            try await Auth.auth().createUser(withEmail: email, password: password)
+        }
     }
 
     func signOut() throws {
@@ -124,6 +137,23 @@ final class FirebaseAuthService: NSObject, AuthService {
 }
 
 private extension FirebaseAuthService {
+    func authenticate(_ operation: @escaping () async throws -> AuthDataResult) async throws -> AuthenticatedUser {
+        do {
+            let result = try await operation()
+            return makeUser(from: result)
+        } catch {
+            throw mapFirebaseError(error)
+        }
+    }
+
+    func makeUser(from result: AuthDataResult) -> AuthenticatedUser {
+        AuthenticatedUser(
+            id: result.user.uid,
+            displayName: result.user.displayName,
+            email: result.user.email
+        )
+    }
+
     func randomNonceString(length: Int = 32) -> String {
         precondition(length > 0)
         let charset: [Character] = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz-._")
@@ -152,6 +182,24 @@ private extension FirebaseAuthService {
         let inputData = Data(input.utf8)
         let hashedData = SHA256.hash(data: inputData)
         return hashedData.compactMap { String(format: "%02x", $0) }.joined()
+    }
+
+    func mapFirebaseError(_ error: Error) -> Error {
+        let nsError = error as NSError
+        guard nsError.domain == AuthErrorDomain, let code = AuthErrorCode(rawValue: nsError.code) else {
+            return error
+        }
+
+        switch code {
+        case .emailAlreadyInUse:
+            return AuthError.emailAlreadyInUse
+        case .weakPassword:
+            return AuthError.weakPassword
+        case .wrongPassword, .invalidEmail, .userNotFound:
+            return AuthError.invalidCredentials
+        default:
+            return error
+        }
     }
 }
 
@@ -232,6 +280,14 @@ final class FirebaseAuthService: AuthService {
         throw AuthError.notConfigured
     }
 
+    func signInWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser {
+        throw AuthError.notConfigured
+    }
+
+    func signUpWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser {
+        throw AuthError.notConfigured
+    }
+
     func signOut() throws {
         throw AuthError.notConfigured
     }
@@ -241,6 +297,7 @@ final class FirebaseAuthService: AuthService {
 
 final class MockAuthService: AuthService {
     private(set) var currentUser: AuthenticatedUser?
+    private var storedEmailUsers: [String: (password: String, user: AuthenticatedUser)] = [:]
 
     func signInWithApple() async throws -> AuthenticatedUser {
         let user = AuthenticatedUser(id: UUID().uuidString, displayName: "Apple Tester", email: "test@example.com")
@@ -250,6 +307,30 @@ final class MockAuthService: AuthService {
 
     func signInWithGoogle(presentingController: UIViewController?) async throws -> AuthenticatedUser {
         let user = AuthenticatedUser(id: UUID().uuidString, displayName: "Google Tester", email: "tester@example.com")
+        currentUser = user
+        return user
+    }
+
+    func signInWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser {
+        let key = email.lowercased()
+        guard let entry = storedEmailUsers[key], entry.password == password else {
+            throw AuthError.invalidCredentials
+        }
+        currentUser = entry.user
+        return entry.user
+    }
+
+    func signUpWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser {
+        let key = email.lowercased()
+        guard storedEmailUsers[key] == nil else {
+            throw AuthError.emailAlreadyInUse
+        }
+        guard password.count >= 6 else {
+            throw AuthError.weakPassword
+        }
+
+        let user = AuthenticatedUser(id: UUID().uuidString, displayName: nil, email: email)
+        storedEmailUsers[key] = (password, user)
         currentUser = user
         return user
     }

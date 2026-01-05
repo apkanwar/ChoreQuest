@@ -42,7 +42,8 @@ final class FamilyViewModel: ObservableObject {
     func addCoins(toKidNamed name: String, delta: Int) {
         guard !name.isEmpty, delta != 0 else { return }
         if let idx = kids.firstIndex(where: { $0.name == name }) {
-            kids[idx].coins += delta
+            // Keep the local balance in sync with backend clamping behavior.
+            kids[idx].coins = max(0, kids[idx].coins + delta)
         }
     }
 

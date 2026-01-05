@@ -95,6 +95,38 @@ final class AppSessionViewModel: ObservableObject {
         }
     }
 
+    func signInWithEmail(_ email: String, password: String) {
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPassword = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedEmail.isEmpty, !trimmedPassword.isEmpty else {
+            errorMessage = "Enter both email and password."
+            return
+        }
+
+        clearError()
+        Task {
+            await authenticate(using: {
+                try await self.authService.signInWithEmail(trimmedEmail, password: trimmedPassword)
+            })
+        }
+    }
+
+    func signUpWithEmail(_ email: String, password: String) {
+        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPassword = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedEmail.isEmpty, !trimmedPassword.isEmpty else {
+            errorMessage = "Enter both email and password."
+            return
+        }
+
+        clearError()
+        Task {
+            await authenticate(using: {
+                try await self.authService.signUpWithEmail(trimmedEmail, password: trimmedPassword)
+            })
+        }
+    }
+
     func completeProfileSetup(displayName: String) {
         guard case let .profileSetup(user) = state else { return }
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -641,7 +673,7 @@ private extension AppSessionViewModel {
         errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 
-    func clearError() {
+    internal func clearError() {
         errorMessage = nil
     }
 
@@ -709,12 +741,23 @@ private extension AppSessionViewModel {
                     let kidId = familyViewModel.kids.first(where: { $0.name == kidName })?.id
                     let penalty = -chore.punishmentCoins
                     // Deduct punishment coins and reflect the change locally so subsequent syncs don't restore the old value.
+                    let appliedPenalty: Int
                     do {
-                        try await self.firestoreService.updateKidCoins(kidId: kidId, kidName: kidName, delta: penalty, familyId: familyId)
-                        await MainActor.run {
-                            self.familyViewModel.addCoins(toKidNamed: kidName, delta: penalty)
-                        }
-                    } catch { /* non-fatal */ }
+                        appliedPenalty = try await self.firestoreService.updateKidCoins(
+                            kidId: kidId,
+                            kidName: kidName,
+                            delta: penalty,
+                            familyId: familyId
+                        )
+                    } catch {
+                        continue
+                    }
+
+                    guard appliedPenalty != 0 else { continue }
+
+                    await MainActor.run {
+                        self.familyViewModel.addCoins(toKidNamed: kidName, delta: appliedPenalty)
+                    }
 
                     // Add history entry for missed chore
                     let dueText = DateFormatter.localizedString(from: chore.dueDate, dateStyle: .medium, timeStyle: .none)
@@ -723,7 +766,7 @@ private extension AppSessionViewModel {
                         kidName: kidName,
                         title: chore.name,
                         icon: chore.icon,
-                        amount: -chore.punishmentCoins,
+                        amount: appliedPenalty,
                         note: "Missed due on \(dueText)",
                         kidId: kidId
                     )
@@ -851,6 +894,9 @@ final class PreviewAuthService: AuthService {
 
     func signInWithApple() async throws -> AuthenticatedUser { throw AuthError.notConfigured }
     func signInWithGoogle(presentingController: UIViewController?) async throws -> AuthenticatedUser { throw AuthError.notConfigured }
+    func signInWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser { throw AuthError.notConfigured }
+    func signUpWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser { throw AuthError.notConfigured }
     func signOut() throws {}
 }
 #endif
+

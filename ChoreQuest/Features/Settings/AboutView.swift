@@ -18,10 +18,23 @@ struct AboutView: View {
         Form {
             Section {
                 VStack(spacing: 8) {
-                    Image(systemName: "app.gift.fill")
-                        .font(.system(size: 56))
-                        .foregroundStyle(.tint)
-                        .padding(.bottom, 4)
+                    if let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any],
+                       let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+                       let files = primary["CFBundleIconFiles"] as? [String],
+                       let last = files.last,
+                       let uiImage = UIImage(named: last) {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 80, height: 80)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .padding(.bottom, 4)
+                    } else {
+                        Image(systemName: "app")
+                            .font(.system(size: 56))
+                            .foregroundStyle(.tint)
+                            .padding(.bottom, 4)
+                    }
                     Text(appName)
                         .font(.title2.bold())
                     Text("Version \(version)")
@@ -42,6 +55,10 @@ struct AboutView: View {
                     }
                 }
             }
+            
+            Section("Documentation") {
+                Link("Privacy Policy", destination: URL(string: "https://www.rezpoint.xyz/projects/chorequest/privacy-policy")!)
+            }
         }
         .navigationTitle("About")
         .navigationBarTitleDisplayMode(.inline)
@@ -53,3 +70,4 @@ struct AboutView: View {
     NavigationStack { AboutView() }
 }
 #endif
+

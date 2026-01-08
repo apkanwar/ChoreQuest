@@ -165,6 +165,18 @@ struct AuthenticationView: View {
                 .padding(.horizontal)
             }
 
+            if authMode == .signUp {
+                HStack(spacing: 4) {
+                    Text("By signing up, you agree to our")
+                        .foregroundStyle(.secondary)
+                    Link("Privacy Policy", destination: URL(string: "https://www.rezpoint.xyz/projects/chorequest/privacy-policy")!)
+                        .fontWeight(.semibold)
+                }
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal)
+            }
+
             Spacer()
         }
         .padding()

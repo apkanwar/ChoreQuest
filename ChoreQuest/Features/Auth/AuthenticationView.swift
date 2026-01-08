@@ -113,14 +113,14 @@ struct AuthenticationView: View {
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
                             .focused($focusedField, equals: .email)
-                            .submitLabel(.next)
+                            .submitLabel(SubmitLabel.next)
                             .onSubmit { focusedField = .password }
                             .textFieldStyle(.roundedBorder)
 
                         SecureField("Password", text: $password)
                             .textContentType(.password)
                             .focused($focusedField, equals: .password)
-                            .submitLabel(authMode == .signIn ? .go : .join)
+                            .submitLabel(authMode == .signIn ? SubmitLabel.go : SubmitLabel.join)
                             .onSubmit(submitEmailAction)
                             .textFieldStyle(.roundedBorder)
                     }

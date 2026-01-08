@@ -4,6 +4,21 @@ import SwiftUI
 import UIKit
 #endif
 
+#if canImport(AppKit)
+import AppKit
+#endif
+
+#if canImport(UIKit)
+private let secondaryBG: Color = Color(UIColor.secondarySystemBackground)
+private let systemBG: Color = Color(UIColor.systemBackground)
+#elseif canImport(AppKit)
+private let secondaryBG: Color = Color(NSColor.windowBackgroundColor)
+private let systemBG: Color = Color(NSColor.windowBackgroundColor)
+#else
+private let secondaryBG: Color = Color.secondary.opacity(0.15)
+private let systemBG: Color = Color.clear
+#endif
+
 struct ParentHistoryView: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @EnvironmentObject private var familyVM: FamilyViewModel
@@ -395,7 +410,7 @@ private struct SubmissionRowView: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 4)
-                            .background(Color(.secondarySystemBackground), in: Capsule())
+                            .background(secondaryBG, in: Capsule())
                         if let delta = sub.pointsDeltaOnApproval {
                             Label(delta >= 0 ? "+\(delta)" : "\(delta)", systemImage: "star.circle")
                                 .font(.footnote)
@@ -434,7 +449,7 @@ private struct SubmissionRowView: View {
             }
         }
         .padding(8)
-        .appRowBackground(color: Color(.systemBackground))
+        .appRowBackground(color: systemBG)
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(statusColor, lineWidth: 1.5)
@@ -460,7 +475,7 @@ private struct SubmissionRowView: View {
         } else {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(.secondarySystemBackground))
+                    .fill(secondaryBG)
                 if sub.type == .chore {
                     Image(systemName: "photo")
                         .foregroundStyle(Color.secondary)
@@ -533,7 +548,7 @@ private struct HistoryEntryRowView: View {
             }
         }
         .padding(8)
-        .appRowBackground(color: Color(.systemBackground))
+        .appRowBackground(color: systemBG)
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(borderColor, lineWidth: 1.5)
@@ -604,3 +619,4 @@ private struct HistoryEntryRowView: View {
         return df
     }()
 }
+

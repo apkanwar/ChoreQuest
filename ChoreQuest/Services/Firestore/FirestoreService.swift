@@ -17,6 +17,7 @@ protocol FirestoreService {
     func saveRewards(_ rewards: [Reward], familyId: String) async throws
 
     func leaveFamilyAndDeleteIfLastParent(user profile: UserProfile) async throws
+    func deleteAccountData(user profile: UserProfile) async throws
 
     func createSubmission(_ submission: Submission, familyId: String) async throws
     func addHistoryEntry(_ entry: HistoryEntry, familyId: String) async throws
@@ -379,6 +380,114 @@ final class FirebaseFirestoreService: FirestoreService {
             // Otherwise, remove only this member
             try await membersRef.document(profile.id).delete()
         }
+    }
+
+    func deleteAccountData(user profile: UserProfile) async throws {
+        guard let familyId = profile.familyId else {
+            try await db.collection(Collection.users).document(profile.id).delete()
+            return
+        }
+
+        let familyRef = db.collection(Collection.families).document(familyId)
+        let membersRef = familyRef.collection(Collection.members)
+        let memberSnap = try await membersRef.document(profile.id).getDocument()
+        let memberRole = (memberSnap.data()?["role"] as? String).flatMap(UserRole.init(rawValue:))
+
+        let parentsSnap = try await membersRef
+            .whereField("role", isEqualTo: UserRole.parent.rawValue)
+            .getDocuments()
+        let parentIds = parentsSnap.documents.map { $0.documentID }
+        let isParentMember = parentIds.contains(profile.id) || memberRole == .parent
+        let remainingParents = parentIds.filter { $0 != profile.id }
+        let shouldDeleteFamily = isParentMember && remainingParents.isEmpty
+
+        if shouldDeleteFamily {
+            try await deleteCollection(membersRef)
+            try await deleteCollection(familyRef.collection(Collection.chores))
+            try await deleteCollection(familyRef.collection(Collection.rewards))
+            try await deleteCollection(familyRef.collection(Collection.invites))
+            try await deleteCollection(familyRef.collection(Collection.submissions))
+            try await deleteCollection(familyRef.collection(Collection.history))
+            try await familyRef.delete()
+            try await db.collection(Collection.users).document(profile.id).delete()
+            return
+        }
+
+        if memberSnap.exists {
+            try await membersRef.document(profile.id).delete()
+        }
+
+        if !remainingParents.isEmpty {
+            let familySnap = try await familyRef.getDocument()
+            if let ownerId = familySnap.data()?["ownerId"] as? String, ownerId == profile.id {
+                try await familyRef.setData([
+                    "ownerId": remainingParents[0],
+                    "updatedAt": FieldValue.serverTimestamp()
+                ], merge: true)
+            }
+        }
+
+        let normalizedName = profile.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !normalizedName.isEmpty {
+            let normalizedLower = normalizedName.lowercased()
+            let choresSnap = try await familyRef.collection(Collection.chores).getDocuments()
+            for doc in choresSnap.documents {
+                let assigned = doc.data()["assignedTo"] as? [String] ?? []
+                let filtered = assigned.filter {
+                    $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != normalizedLower
+                }
+                if filtered.count != assigned.count {
+                    try await doc.reference.setData([
+                        "assignedTo": filtered,
+                        "updatedAt": FieldValue.serverTimestamp()
+                    ], merge: true)
+                }
+            }
+        }
+
+        let submissionsRef = familyRef.collection(Collection.submissions)
+        let submissionsSnap = try await submissionsRef.whereField("kidUid", isEqualTo: profile.id).getDocuments()
+        for doc in submissionsSnap.documents {
+            try await doc.reference.delete()
+        }
+
+        let reviewerSnap = try await submissionsRef.whereField("reviewerUid", isEqualTo: profile.id).getDocuments()
+        for doc in reviewerSnap.documents {
+            try await doc.reference.setData([
+                "reviewerUid": FieldValue.delete(),
+                "updatedAt": FieldValue.serverTimestamp()
+            ], merge: true)
+        }
+
+        let historyRef = familyRef.collection(Collection.history)
+        var historyDocs: [DocumentSnapshot] = []
+        let historyById = try await historyRef.whereField("kidId", isEqualTo: profile.id).getDocuments()
+        historyDocs.append(contentsOf: historyById.documents)
+        if !normalizedName.isEmpty {
+            let historyByName = try await historyRef.whereField("kidName", isEqualTo: normalizedName).getDocuments()
+            historyDocs.append(contentsOf: historyByName.documents)
+        }
+        let uniqueHistory = Dictionary(grouping: historyDocs, by: { $0.documentID })
+            .compactMap { $0.value.first }
+        for doc in uniqueHistory {
+            try await doc.reference.delete()
+        }
+
+        let decidedSnap = try await historyRef.whereField("decidedByUid", isEqualTo: profile.id).getDocuments()
+        for doc in decidedSnap.documents {
+            try await doc.reference.setData([
+                "decidedByUid": FieldValue.delete()
+            ], merge: true)
+        }
+
+        let reversedSnap = try await historyRef.whereField("reversedByUid", isEqualTo: profile.id).getDocuments()
+        for doc in reversedSnap.documents {
+            try await doc.reference.setData([
+                "reversedByUid": FieldValue.delete()
+            ], merge: true)
+        }
+
+        try await db.collection(Collection.users).document(profile.id).delete()
     }
 
     func updateFamilyName(familyId: String, name: String) async throws {
@@ -1028,6 +1137,106 @@ final class MockFirestoreService: FirestoreService {
         }
     }
 
+    func deleteAccountData(user profile: UserProfile) async throws {
+        guard let familyId = profile.familyId else {
+            storedProfiles.removeValue(forKey: profile.id)
+            return
+        }
+
+        let normalizedName = profile.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let members = storedMembersByFamily[familyId] ?? [:]
+        let parentIds = members.filter { $0.value == .parent }.map(\.key)
+        let isParentMember = parentIds.contains(profile.id) || members[profile.id] == .parent
+        let remainingParents = parentIds.filter { $0 != profile.id }
+        let shouldDeleteFamily = isParentMember && remainingParents.isEmpty
+
+        if shouldDeleteFamily {
+            storedFamilies.removeValue(forKey: familyId)
+            storedFamilyData.removeValue(forKey: familyId)
+            storedMembersByFamily.removeValue(forKey: familyId)
+            storedInvitesByCode = storedInvitesByCode.filter { $0.value.familyId != familyId }
+            storedSubmissionsByFamily.removeValue(forKey: familyId)
+            storedHistoryByFamily.removeValue(forKey: familyId)
+            reversedHistoryEntryIdsByFamily.removeValue(forKey: familyId)
+            storedProfiles.removeValue(forKey: profile.id)
+            return
+        }
+
+        if storedMembersByFamily[familyId]?[profile.id] != nil {
+            storedMembersByFamily[familyId]?.removeValue(forKey: profile.id)
+        }
+
+        if !remainingParents.isEmpty, var family = storedFamilies[familyId], family.ownerId == profile.id {
+            family.ownerId = remainingParents[0]
+            storedFamilies[familyId] = family
+            if var snapshot = storedFamilyData[familyId] {
+                snapshot.family = family
+                storedFamilyData[familyId] = snapshot
+            }
+        }
+
+        if var snapshot = storedFamilyData[familyId] {
+            snapshot.kids.removeAll { $0.id == profile.id }
+            if !normalizedName.isEmpty {
+                let normalizedLower = normalizedName.lowercased()
+                snapshot.chores = snapshot.chores.map { chore in
+                    var updated = chore
+                    updated.assignedTo = chore.assignedTo.filter {
+                        $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != normalizedLower
+                    }
+                    return updated
+                }
+            }
+            storedFamilyData[familyId] = snapshot
+        }
+
+        if var submissions = storedSubmissionsByFamily[familyId] {
+            submissions.removeAll { $0.kidUid == profile.id }
+            submissions = submissions.map { submission in
+                guard submission.reviewerUid == profile.id else { return submission }
+                var updated = submission
+                updated.reviewerUid = nil
+                return updated
+            }
+            storedSubmissionsByFamily[familyId] = submissions
+        }
+
+        if var history = storedHistoryByFamily[familyId] {
+            history.removeAll { entry in
+                entry.kidId == profile.id || (!normalizedName.isEmpty && entry.kidName == normalizedName)
+            }
+            history = history.map { entry in
+                let decidedUid = entry.decidedByUid == profile.id ? nil : entry.decidedByUid
+                let reversedUid = entry.reversedByUid == profile.id ? nil : entry.reversedByUid
+                if decidedUid == entry.decidedByUid && reversedUid == entry.reversedByUid {
+                    return entry
+                }
+                return HistoryEntry(
+                    id: entry.id,
+                    type: entry.type,
+                    kidName: entry.kidName,
+                    title: entry.title,
+                    icon: entry.icon,
+                    amount: entry.amount,
+                    timestamp: entry.timestamp,
+                    submissionId: entry.submissionId,
+                    photoURL: entry.photoURL,
+                    result: entry.result,
+                    decidedByUid: decidedUid,
+                    decidedByName: entry.decidedByName,
+                    note: entry.note,
+                    reversedAt: entry.reversedAt,
+                    reversedByUid: reversedUid,
+                    reversedByName: entry.reversedByName,
+                    kidId: entry.kidId
+                )
+            }
+            storedHistoryByFamily[familyId] = history
+        }
+
+        storedProfiles.removeValue(forKey: profile.id)
+    }
+
     func fetchFamilySnapshot(familyId: String) async throws -> FamilyDataSnapshot {
         if let snapshot = storedFamilyData[familyId] {
             return snapshot
@@ -1283,4 +1492,3 @@ final class MockFirestoreService: FirestoreService {
         return String((0..<length).compactMap { _ in characters.randomElement() })
     }
 }
-

@@ -221,6 +221,36 @@ final class AppSessionViewModel: ObservableObject {
         }
     }
 
+    func deleteAccount() {
+        guard let profile else { return }
+        Task {
+            await setProcessing(true)
+            do {
+                await deleteStoredSubmissionAssets(for: profile)
+                try await firestoreService.deleteAccountData(user: profile)
+
+                var authDeletionError: Error?
+                do {
+                    try await authService.deleteCurrentUser()
+                } catch {
+                    authDeletionError = error
+                    try? authService.signOut()
+                }
+
+                await MainActor.run {
+                    self.resetSessionForDeletedAccount()
+                }
+
+                if let authDeletionError {
+                    handle(authDeletionError)
+                }
+            } catch {
+                handle(error)
+            }
+            await setProcessing(false)
+        }
+    }
+
     var userEmail: String? {
         authService.currentUser?.email
     }
@@ -669,6 +699,30 @@ private extension AppSessionViewModel {
         rewardsViewModel.replace(rewards: [])
     }
 
+    func resetSessionForDeletedAccount() {
+        clearFamilyData()
+        profile = nil
+        currentFamily = nil
+        state = .unauthenticated
+    }
+
+    func deleteStoredSubmissionAssets(for profile: UserProfile) async {
+        guard let familyId = profile.familyId else { return }
+        let submissions: [Submission]
+        do {
+            submissions = try await firestoreService.fetchSubmissions(familyId: familyId)
+        } catch {
+            return
+        }
+
+        let targetSubmissions = submissions.filter { $0.kidUid == profile.id }
+
+        for submission in targetSubmissions {
+            guard let path = submission.storagePath, !path.isEmpty else { continue }
+            try? await storageService.delete(path: path)
+        }
+    }
+
     func handle(_ error: Error) {
         errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
@@ -897,6 +951,6 @@ final class PreviewAuthService: AuthService {
     func signInWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser { throw AuthError.notConfigured }
     func signUpWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser { throw AuthError.notConfigured }
     func signOut() throws {}
+    func deleteCurrentUser() async throws {}
 }
 #endif
-

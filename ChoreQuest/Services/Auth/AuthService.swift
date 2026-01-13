@@ -36,6 +36,7 @@ protocol AuthService {
     func signInWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser
     func signUpWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser
     func signOut() throws
+    func deleteCurrentUser() async throws
 }
 
 struct AuthServiceFactory {
@@ -133,6 +134,23 @@ final class FirebaseAuthService: NSObject, AuthService {
 
     func signOut() throws {
         try Auth.auth().signOut()
+    }
+
+    func deleteCurrentUser() async throws {
+        guard let user = Auth.auth().currentUser else { return }
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                user.delete { error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume(returning: ())
+                    }
+                }
+            }
+        } catch {
+            throw mapFirebaseError(error)
+        }
     }
 }
 
@@ -291,6 +309,10 @@ final class FirebaseAuthService: AuthService {
     func signOut() throws {
         throw AuthError.notConfigured
     }
+
+    func deleteCurrentUser() async throws {
+        throw AuthError.notConfigured
+    }
 }
 
 #endif
@@ -338,5 +360,11 @@ final class MockAuthService: AuthService {
     func signOut() throws {
         currentUser = nil
     }
-}
 
+    func deleteCurrentUser() async throws {
+        if let email = currentUser?.email {
+            storedEmailUsers.removeValue(forKey: email.lowercased())
+        }
+        currentUser = nil
+    }
+}

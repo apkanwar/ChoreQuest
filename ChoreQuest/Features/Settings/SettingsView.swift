@@ -14,6 +14,8 @@ struct SettingsView: View {
     
     @State private var showLeaveAlert = false
     @State private var leaveWarningMessage = ""
+    @State private var showDeleteAccountAlert = false
+    @State private var deleteWarningMessage = ""
 
     var body: some View {
         NavigationStack {
@@ -66,6 +68,14 @@ struct SettingsView: View {
                 }
             } message: {
                 Text(leaveWarningMessage)
+            }
+            .alert("Delete account?", isPresented: $showDeleteAccountAlert) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) {
+                    session.deleteAccount()
+                }
+            } message: {
+                Text(deleteWarningMessage)
             }
         }
     }
@@ -140,6 +150,11 @@ private extension SettingsView {
         Section {
             Button(role: .destructive, action: session.signOut) {
                 Text("Log Out")
+            }
+            Button(role: .destructive) {
+                deleteAccountTapped()
+            } label: {
+                Text("Delete Account")
             }
         }
     }
@@ -315,6 +330,18 @@ private extension SettingsView {
         leaveWarningMessage = message
         showLeaveAlert = true
     }
+
+    func deleteAccountTapped() {
+        var message = "Deleting your account permanently removes your profile and sign-in access."
+        if session.profile?.role == .parent {
+            message += " If you are the last parent in this family, the family and its data will be deleted."
+        } else if session.currentFamily != nil {
+            message += " You will be removed from your family, assignments, and submissions tied to your account."
+        }
+        message += " This can't be undone."
+        deleteWarningMessage = message
+        showDeleteAccountAlert = true
+    }
 }
 
 #if DEBUG
@@ -330,4 +357,3 @@ private extension SettingsView {
         .environmentObject(session)
 }
 #endif
-

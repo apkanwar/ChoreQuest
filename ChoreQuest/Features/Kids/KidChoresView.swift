@@ -10,7 +10,6 @@ struct KidChoresView: View {
     @EnvironmentObject private var choresVM: ChoresViewModel
     @EnvironmentObject private var familyVM: FamilyViewModel
 
-    @State private var isUploading = false
     @State private var uploadingChoreId: UUID?
     @State private var errorMessage: String?
     @State private var isPresentingNotifications = false
@@ -24,14 +23,6 @@ struct KidChoresView: View {
     var body: some View {
         AppScreen {
             choresContent
-        }
-        .overlay(alignment: .bottom) {
-            if isUploading {
-                ProgressView("Uploading...")
-                    .padding()
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(.bottom, 24)
-            }
         }
         .alert("Error", isPresented: isErrorPresented) {
             Button("OK", role: .cancel) {}
@@ -151,7 +142,6 @@ private extension KidChoresView {
             ForEach(assignedChores) { chore in
                 KidChoreRow(
                     chore: chore,
-                    isUploading: isUploading,
                     isSubmitting: uploadingChoreId == chore.id,
                     isSubmitted: submittedChoreIDs.contains(chore.id),
                     canSubmit: isSubmissionOpen(for: chore)
@@ -215,15 +205,11 @@ private extension KidChoresView {
             await MainActor.run { self.errorMessage = "Could not read selected photo." }
             return
         }
-        await MainActor.run {
-            self.isUploading = true
-            self.uploadingChoreId = chore.id
-        }
+        await MainActor.run { self.uploadingChoreId = chore.id }
         await session.submitChoreEvidence(chore: chore, photoData: data)
         _ = await MainActor.run { self.submittedChoreIDs.insert(chore.id) }
         await refreshSubmitted()
         await MainActor.run {
-            self.isUploading = false
             self.uploadingChoreId = nil
         }
     }
@@ -231,7 +217,6 @@ private extension KidChoresView {
 
 private struct KidChoreRow: View {
     let chore: Chore
-    let isUploading: Bool
     let isSubmitting: Bool
     let isSubmitted: Bool
     let canSubmit: Bool
@@ -246,47 +231,6 @@ private struct KidChoreRow: View {
     }
 
     private var rowBackground: Color { AppColors.rowAccent }
-
-    private var availabilityCaption: String {
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        switch chore.frequency {
-        case .once:
-            return "Submit anytime"
-        case .daily:
-            let dueDay = calendar.startOfDay(for: chore.dueDate)
-            if calendar.isDate(dueDay, inSameDayAs: today) { return "Submit today" }
-            if let tomorrow = calendar.date(byAdding: .day, value: 1, to: today), calendar.isDate(dueDay, inSameDayAs: tomorrow) {
-                return "Submit tomorrow"
-            }
-            let df = DateFormatter()
-            df.dateFormat = "MMM d"
-            return "Submit on \(df.string(from: chore.dueDate))"
-        case .weekly:
-            let choreWeekStart = startOfWeekSunday(for: chore.dueDate, calendar: calendar)
-            let todayWeekStart = startOfWeekSunday(for: today, calendar: calendar)
-            if choreWeekStart == todayWeekStart { return "Submit this week" }
-            if let nextWeekStart = calendar.date(byAdding: .day, value: 7, to: todayWeekStart), calendar.isDate(choreWeekStart, inSameDayAs: nextWeekStart) {
-                return "Submit next week"
-            }
-            let df = DateFormatter()
-            df.dateFormat = "MMM d"
-            return "Submit week of \(df.string(from: choreWeekStart))"
-        case .monthly:
-            let choreComps = calendar.dateComponents([.year, .month], from: chore.dueDate)
-            let todayComps = calendar.dateComponents([.year, .month], from: today)
-            if choreComps.year == todayComps.year && choreComps.month == todayComps.month { return "Submit this month" }
-            if let nextMonth = calendar.date(byAdding: .month, value: 1, to: today) {
-                let nextComps = calendar.dateComponents([.year, .month], from: nextMonth)
-                if choreComps.year == nextComps.year && choreComps.month == nextComps.month {
-                    return "Submit next month"
-                }
-            }
-            let df = DateFormatter()
-            df.dateFormat = "LLLL"
-            return "Submit in \(df.string(from: chore.dueDate))"
-        }
-    }
 
     private func startOfWeekSunday(for date: Date, calendar: Calendar) -> Date {
         let weekday = calendar.component(.weekday, from: date) // 1 = Sunday
@@ -315,7 +259,7 @@ private struct KidChoreRow: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(isUploading || isSubmitted || isSubmitting || !canSubmit)
+            .disabled(isSubmitted || isSubmitting || !canSubmit)
             .padding(.horizontal, 8)
         }
         .appRowBackground(color: rowBackground)
@@ -334,11 +278,15 @@ private struct KidChoreRow: View {
 
     private var metaLine: some View {
         let dateText = chore.dueDate.formatted(.dateTime.month(.abbreviated).day().year())
+        let calendar = Calendar.current
+        let isOverdue = calendar.startOfDay(for: chore.dueDate) < calendar.startOfDay(for: Date())
+        let isDueToday = calendar.isDateInToday(chore.dueDate)
+        let isDueSoon = isOverdue || isDueToday
 
         return HStack(spacing: 10) {
             Label(dateText, systemImage: "calendar")
+                .foregroundStyle(isDueSoon ? Color.red : .secondary)
             Divider().frame(height: 12)
-            Label(availabilityCaption, systemImage: "clock")
             if chore.paused {
                 Divider().frame(height: 12)
                 Label("Paused", systemImage: "pause.circle")

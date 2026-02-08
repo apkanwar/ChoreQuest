@@ -39,6 +39,8 @@ struct ParentHistoryView: View {
     @State private var showReversalAlert = false
     @State private var showToast = false
     @State private var toastMessage = ""
+    @State private var isPresentingNotifications = false
+    @State private var isPresentingSettings = false
 
     private let isPreview: Bool
 
@@ -101,6 +103,12 @@ struct ParentHistoryView: View {
                     }
                 }
             }
+            .sheet(isPresented: $isPresentingNotifications) {
+                NotificationsView()
+            }
+            .sheet(isPresented: $isPresentingSettings) {
+                SettingsView()
+            }
             .alert("Reverse entry?", isPresented: $showReversalAlert) {
                 Button("No", role: .cancel) { entryPendingReversal = nil }
                 Button("Yes") {
@@ -149,6 +157,19 @@ struct ParentHistoryView: View {
                     toastView
                         .transition(.move(edge: .top).combined(with: .opacity))
                         .padding()
+                }
+            }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { isPresentingNotifications = true } label: {
+                        Image(systemName: "bell")
+                    }
+                    .accessibilityLabel("Notifications")
+
+                    Button { isPresentingSettings = true } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("Settings")
                 }
             }
         }
@@ -619,4 +640,3 @@ private struct HistoryEntryRowView: View {
         return df
     }()
 }
-

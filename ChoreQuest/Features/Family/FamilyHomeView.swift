@@ -7,17 +7,32 @@ struct FamilyHomeView: View {
     @State private var selectedKid: Kid?
     @State private var isPresentingSettings = false
     @State private var isPresentingNotifications = false
+    @State private var selectedParent: Parent?
 
     var body: some View {
         NavigationStack {
             AppScreen(headerTopOffset: 40) {
-                KidsCard(kids: viewModel.kids) { kid in
-                    selectedKid = kid
+                VStack(spacing: AppSpacing.section) {
+                    KidsCard(kids: viewModel.kids) { kid in
+                        selectedKid = kid
+                    }
+                    ParentsCard(
+                        parents: viewModel.parents,
+                        editableParentId: (session.profile?.role == .parent ? session.profile?.id : nil)
+                    ) { parent in
+                        if let me = session.profile, me.role == .parent, me.id == parent.id {
+                            selectedParent = parent
+                        }
+                    }
                 }
             }
             .refreshable { await refreshFamily() }
             .sheet(item: $selectedKid) { kid in
                 EditKidSheet(kid: kid, viewModel: viewModel)
+            }
+            .sheet(item: $selectedParent) { parent in
+                EditParentColorSheet(parent: parent)
+                    .environmentObject(session)
             }
             .sheet(isPresented: $isPresentingSettings) {
                 FamilySettingsView()
@@ -70,3 +85,4 @@ private extension FamilyHomeView {
         .environmentObject(rewardsVM)
 }
 #endif
+

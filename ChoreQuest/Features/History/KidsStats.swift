@@ -15,10 +15,12 @@ struct KidsStats: View {
     @State private var leaderboardFilter: LeaderboardFilter = .current
     @State private var history: [HistoryEntry] = []
     @State private var isLoading = false
+    @State private var isPresentingNotifications = false
+    @State private var isPresentingSettings = false
 
     var body: some View {
         NavigationStack {
-            AppScreen(headerTopOffset: 0, allowsScroll: false) {
+            AppScreen(headerTopOffset: 32, allowsScroll: false) {
                 VStack(spacing: AppSpacing.section) {
                     Picker("Mode", selection: $selectedPage) {
                         Text("Leaderboard").tag(0)
@@ -38,7 +40,47 @@ struct KidsStats: View {
                 await session.refreshFamilyFromServer()
                 await loadHistoryIfNeeded(force: true)
             }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        // TODO: Show stars wallet
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "star.circle.fill")
+                                .imageScale(.large)
+                            Text("\(currentKidStars)")
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(Color.yellow)
+                    }
+                    .accessibilityLabel("Stars \(currentKidStars)")
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { isPresentingNotifications = true } label: {
+                        Image(systemName: "bell")
+                            .imageScale(.large)
+                    }
+                    .accessibilityLabel("Notifications")
+
+                    Button { isPresentingSettings = true } label: {
+                        Image(systemName: "gearshape")
+                            .imageScale(.large)
+                    }
+                    .accessibilityLabel("Settings")
+                }
+            }
+            .sheet(isPresented: $isPresentingNotifications) {
+                NotificationsView()
+            }
+            .sheet(isPresented: $isPresentingSettings) {
+                SettingsView()
+            }
         }
+    }
+
+    private var currentKidStars: Int {
+        guard let displayName = session.profile?.displayName else { return 0 }
+        return familyVM.kids.first(where: { $0.name == displayName })?.coins ?? 0
     }
 
     private var sortedLeaderboardItems: [LeaderboardItem] {
@@ -186,4 +228,3 @@ struct KidsStats: View {
         .environmentObject(familyVM)
 }
 #endif
-

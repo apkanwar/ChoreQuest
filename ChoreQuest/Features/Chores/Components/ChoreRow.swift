@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct ChoreRow: View {
     let chore: Chore
@@ -88,7 +91,17 @@ struct ChoreRow: View {
             Label(dateText, systemImage: "calendar")
             if chore.paused {
                 Divider().frame(height: 12)
+#if os(iOS)
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    Label("Paused", systemImage: "pause.circle")
+                } else {
+                    Label("Paused", systemImage: "pause.circle")
+                        .labelStyle(.iconOnly)
+                        .accessibilityLabel("Paused")
+                }
+#else
                 Label("Paused", systemImage: "pause.circle")
+#endif
             }
         }
         .font(.subheadline)
@@ -144,3 +157,4 @@ struct ChoreRow_Previews: PreviewProvider {
     }
 }
 #endif
+

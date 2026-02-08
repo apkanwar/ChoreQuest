@@ -11,6 +11,7 @@ protocol FirestoreService {
     func fetchUserRoleInFamily(familyId: String, userId: String) async throws -> UserRole?
 
     func updateFamilyName(familyId: String, name: String) async throws
+    func updateParentColor(familyId: String, parentUid: String, colorHex: String) async throws
 
     func saveKids(_ kids: [Kid], familyId: String) async throws
     func saveChores(_ chores: [Chore], familyId: String) async throws
@@ -51,6 +52,9 @@ struct FirestoreServiceFactory {
 
 #if canImport(FirebaseFirestore)
 import FirebaseFirestore
+#if canImport(FirebaseAuth)
+import FirebaseAuth
+#endif
 #if canImport(FirebaseFunctions)
 import FirebaseFunctions
 #endif
@@ -71,6 +75,29 @@ final class FirebaseFirestoreService: FirestoreService {
 #if canImport(FirebaseFunctions)
     private let functions = Functions.functions(region: "us-east1")
 #endif
+
+    private func currentUid(fallback: String) -> String {
+#if canImport(FirebaseAuth)
+        return Auth.auth().currentUser?.uid ?? fallback
+#else
+        return fallback
+#endif
+    }
+
+    private func findInviteByScanningFamilies(code: String) async throws -> QueryDocumentSnapshot? {
+        let familiesSnapshot = try await db.collection(Collection.families).getDocuments()
+        for familyDoc in familiesSnapshot.documents {
+            let inviteSnapshot = try await familyDoc.reference
+                .collection(Collection.invites)
+                .whereField("code", isEqualTo: code)
+                .limit(to: 1)
+                .getDocuments()
+            if let inviteDoc = inviteSnapshot.documents.first {
+                return inviteDoc
+            }
+        }
+        return nil
+    }
 
     func fetchUserProfile(uid: String) async throws -> UserProfile? {
         let snapshot = try await db.collection(Collection.users).document(uid).getDocument()
@@ -101,31 +128,41 @@ final class FirebaseFirestoreService: FirestoreService {
             data["createdAt"] = FieldValue.serverTimestamp()
         }
 
-        try await db.collection(Collection.users).document(profile.id).setData(data, merge: true)
+        let userDocId = currentUid(fallback: profile.id)
+        try await db.collection(Collection.users).document(userDocId).setData(data, merge: true)
     }
 
     func createFamily(named name: String, owner profile: UserProfile) async throws -> Family {
+        let ownerUid = currentUid(fallback: profile.id)
         let familyRef = db.collection(Collection.families).document()
-        let inviteCode = generateInviteCode()
         let familyData: [String: Any] = [
             "name": name,
-            "ownerId": profile.id,
-            "inviteCode": inviteCode,
+            "ownerId": ownerUid,
             "createdAt": FieldValue.serverTimestamp()
         ]
         try await familyRef.setData(familyData)
 
+        // Persist owner profile family linkage before writing members/{uid},
+        // because member writes are authorized via users/{uid}.familyId.
+        var ownerProfile = profile
+        ownerProfile.familyId = familyRef.documentID
+        ownerProfile.role = .parent
+        try await saveUserProfile(ownerProfile)
+
         let memberData: [String: Any] = [
             "role": UserRole.parent.rawValue,
-            "joinedAt": FieldValue.serverTimestamp()
+            "displayName": profile.displayName,
+            "colorHex": randomParentColorHex(),
+            "joinedAt": FieldValue.serverTimestamp(),
+            "updatedAt": FieldValue.serverTimestamp()
         ]
-        try await familyRef.collection(Collection.members).document(profile.id).setData(memberData)
+        try await familyRef.collection(Collection.members).document(ownerUid).setData(memberData)
 
         let family = Family(
             id: familyRef.documentID,
             name: name,
-            ownerId: profile.id,
-            inviteCode: inviteCode,
+            ownerId: ownerUid,
+            inviteCode: "",
             createdAt: Date()
         )
         return family
@@ -177,12 +214,44 @@ final class FirebaseFirestoreService: FirestoreService {
     }
 
     func joinFamily(withInviteCode code: String, user profile: UserProfile) async throws -> (family: Family, role: UserRole) {
-        // Query the invites collection group by code
-        let inviteQuery = try await db.collectionGroup(Collection.invites)
-            .whereField("code", isEqualTo: code.uppercased())
-            .limit(to: 1)
-            .getDocuments()
-        guard let inviteDoc = inviteQuery.documents.first else {
+        let normalizedCode = code.uppercased()
+
+        // Try collectionGroup first, then fallback to per-family scanning.
+        var inviteDoc: QueryDocumentSnapshot?
+        var inviteReadError: Error?
+        do {
+            let inviteQuery = try await db.collectionGroup(Collection.invites)
+                .whereField("code", isEqualTo: normalizedCode)
+                .limit(to: 1)
+                .getDocuments()
+            inviteDoc = inviteQuery.documents.first
+        } catch {
+            inviteReadError = error
+        }
+
+        if inviteDoc == nil {
+            do {
+                inviteDoc = try await findInviteByScanningFamilies(code: normalizedCode)
+            } catch {
+                let primaryDescription = inviteReadError.map { ($0 as NSError).localizedDescription } ?? "none"
+                let fallbackDescription = (error as NSError).localizedDescription
+                throw NSError(
+                    domain: "FirestoreService.JoinFamily",
+                    code: (error as NSError).code,
+                    userInfo: [NSLocalizedDescriptionKey: "Join failed while reading invite. primary=\(primaryDescription), fallback=\(fallbackDescription)"]
+                )
+            }
+        }
+
+        guard let inviteDoc else {
+            if let inviteReadError {
+                let nsError = inviteReadError as NSError
+                throw NSError(
+                    domain: "FirestoreService.JoinFamily",
+                    code: nsError.code,
+                    userInfo: [NSLocalizedDescriptionKey: "Join failed while reading invite: \(nsError.localizedDescription)"]
+                )
+            }
             throw NSError(domain: "FirestoreService", code: 404, userInfo: [NSLocalizedDescriptionKey: "Invite code not found."])
         }
         let inviteData = inviteDoc.data()
@@ -204,79 +273,65 @@ final class FirebaseFirestoreService: FirestoreService {
         guard let familyRef = inviteDoc.reference.parent.parent else {
             throw NSError(domain: "FirestoreService", code: 404, userInfo: [NSLocalizedDescriptionKey: "Family not found for invite."])
         }
-        let familySnap = try await familyRef.getDocument()
+        let familySnap: DocumentSnapshot
+        do {
+            familySnap = try await familyRef.getDocument()
+        } catch {
+            throw NSError(
+                domain: "FirestoreService.JoinFamily",
+                code: (error as NSError).code,
+                userInfo: [NSLocalizedDescriptionKey: "Join failed while reading family: \(error.localizedDescription)"]
+            )
+        }
         guard let familyData = familySnap.data() else {
             throw NSError(domain: "FirestoreService", code: 404, userInfo: [NSLocalizedDescriptionKey: "Family not found."])
         }
         let family = try decodeFamily(id: familyRef.documentID, data: familyData)
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            db.runTransaction({ (txn, errorPointer) -> Any? in
-                // Read the invite document fresh inside the transaction
-                let freshInvite: DocumentSnapshot
-                do {
-                    freshInvite = try txn.getDocument(inviteDoc.reference)
-                } catch let err as NSError {
-                    errorPointer?.pointee = err
-                    return nil
-                }
-                let freshData = freshInvite.data() ?? [:]
-                let freshUsed = freshData["usedCount"] as? Int ?? 0
-                let freshMax = freshData["maxUses"] as? Int
-                let freshRevoked = freshData["revoked"] as? Bool ?? false
+        let memberUid = currentUid(fallback: profile.id)
 
-                if freshRevoked {
-                    errorPointer?.pointee = NSError(domain: "FirestoreService", code: 403, userInfo: [NSLocalizedDescriptionKey: "Invite revoked."])
-                    return nil
-                }
-                if let freshMax, freshUsed >= freshMax {
-                    errorPointer?.pointee = NSError(domain: "FirestoreService", code: 403, userInfo: [NSLocalizedDescriptionKey: "Invite already used."])
-                    return nil
-                }
+        // 1) Update users/{uid} first so rules can authorize family writes.
+        var joinedProfile = profile
+        joinedProfile.familyId = familyRef.documentID
+        joinedProfile.role = role
+        do {
+            try await saveUserProfile(joinedProfile)
+        } catch {
+            throw NSError(
+                domain: "FirestoreService.JoinFamily",
+                code: (error as NSError).code,
+                userInfo: [NSLocalizedDescriptionKey: "Join failed while updating user profile: \(error.localizedDescription)"]
+            )
+        }
 
-                // Prepare references
-                let memberRef = familyRef.collection(Collection.members).document(profile.id)
-                let isKid = (role == .kid)
-                let existingMemberSnap: DocumentSnapshot
-                do {
-                    existingMemberSnap = try txn.getDocument(memberRef)
-                } catch let err as NSError {
-                    errorPointer?.pointee = err
-                    return nil
-                }
-                let existingMemberData = existingMemberSnap.data() ?? [:]
-                let memberExists = existingMemberSnap.exists
+        // 2) Create/update member and increment invite usage.
+        let memberRef = familyRef.collection(Collection.members).document(memberUid)
+        var memberData: [String: Any] = [
+            "role": role.rawValue,
+            "displayName": profile.displayName,
+            "updatedAt": FieldValue.serverTimestamp(),
+            "joinedAt": FieldValue.serverTimestamp(),
+            "createdAt": FieldValue.serverTimestamp()
+        ]
+        if role == .kid {
+            memberData["coins"] = 0
+            memberData["colorHex"] = Kid.defaultColorHex
+        }
+        if role == .parent {
+            memberData["colorHex"] = randomParentColorHex()
+        }
 
-                var memberData: [String: Any] = [
-                    "role": role.rawValue,
-                    "displayName": profile.displayName,
-                    "updatedAt": FieldValue.serverTimestamp()
-                ]
-                if !memberExists {
-                    memberData["joinedAt"] = FieldValue.serverTimestamp()
-                    memberData["createdAt"] = FieldValue.serverTimestamp()
-                }
-
-                if isKid {
-                    let preservedCoins = existingMemberData["coins"] as? Int ?? 0
-                    let preservedColor = existingMemberData["colorHex"] as? String ?? Kid.defaultColorHex
-                    memberData["coins"] = preservedCoins
-                    memberData["colorHex"] = preservedColor
-                }
-
-                // Now perform writes (all reads are completed above)
-                txn.setData(memberData, forDocument: memberRef, merge: true)
-
-                txn.updateData(["usedCount": freshUsed + 1], forDocument: inviteDoc.reference)
-
-                return nil
-            }, completion: { (_, error) in
-                if let error = error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: ())
-                }
-            })
+        let batch = db.batch()
+        batch.setData(memberData, forDocument: memberRef, merge: true)
+        batch.updateData(["usedCount": FieldValue.increment(Int64(1))], forDocument: inviteDoc.reference)
+        do {
+            try await batch.commit()
+        } catch {
+            throw NSError(
+                domain: "FirestoreService.JoinFamily",
+                code: (error as NSError).code,
+                userInfo: [NSLocalizedDescriptionKey: "Join failed while writing family membership: \(error.localizedDescription)"]
+            )
         }
 
         return (family, role)
@@ -290,14 +345,16 @@ final class FirebaseFirestoreService: FirestoreService {
         let family = try decodeFamily(id: familyDoc.documentID, data: familyData)
 
         async let kidsTask = fetchKids(familyId: family.id)
+        async let parentsTask: [Parent] = fetchParents(familyId: family.id)
         async let choresTask = fetchChores(familyId: family.id)
         async let rewardsTask = fetchRewards(familyId: family.id)
 
         let kids = try await kidsTask
+        let parents = try await parentsTask
         let chores = try await choresTask
         let rewards = try await rewardsTask
 
-        return FamilyDataSnapshot(family: family, kids: kids, chores: chores, rewards: rewards)
+        return FamilyDataSnapshot(family: family, kids: kids, parents: parents, chores: chores, rewards: rewards)
     }
 
     func fetchLatestInvite(familyId: String, role: UserRole) async throws -> FamilyInvite? {
@@ -376,9 +433,11 @@ final class FirebaseFirestoreService: FirestoreService {
             try await deleteCollection(familyRef.collection(Collection.rewards))
             try await deleteCollection(familyRef.collection(Collection.invites))
             try await familyRef.delete()
+            storedParentColorsRemoveFamily(familyId: familyId)
         } else {
             // Otherwise, remove only this member
             try await membersRef.document(profile.id).delete()
+            storedParentColorsRemoveMember(familyId: familyId, parentUid: profile.id)
         }
     }
 
@@ -410,11 +469,13 @@ final class FirebaseFirestoreService: FirestoreService {
             try await deleteCollection(familyRef.collection(Collection.history))
             try await familyRef.delete()
             try await db.collection(Collection.users).document(profile.id).delete()
+            storedParentColorsRemoveFamily(familyId: familyId)
             return
         }
 
         if memberSnap.exists {
             try await membersRef.document(profile.id).delete()
+            storedParentColorsRemoveMember(familyId: familyId, parentUid: profile.id)
         }
 
         if !remainingParents.isEmpty {
@@ -493,6 +554,15 @@ final class FirebaseFirestoreService: FirestoreService {
     func updateFamilyName(familyId: String, name: String) async throws {
         try await db.collection(Collection.families).document(familyId).setData([
             "name": name,
+            "updatedAt": FieldValue.serverTimestamp()
+        ], merge: true)
+    }
+
+    func updateParentColor(familyId: String, parentUid: String, colorHex: String) async throws {
+        let familyRef = db.collection(Collection.families).document(familyId)
+        let memberRef = familyRef.collection(Collection.members).document(parentUid)
+        try await memberRef.setData([
+            "colorHex": colorHex,
             "updatedAt": FieldValue.serverTimestamp()
         ], merge: true)
     }
@@ -900,10 +970,10 @@ final class FirebaseFirestoreService: FirestoreService {
         }
         try await ref.delete()
     }
-}
 
-private extension FirebaseFirestoreService {
-    func deleteCollection(_ collection: CollectionReference, batchSize: Int = 50) async throws {
+    // MARK: - Private Helpers
+
+    private func deleteCollection(_ collection: CollectionReference, batchSize: Int = 50) async throws {
         let docs = try await collection.limit(to: batchSize).getDocuments().documents
         if docs.isEmpty { return }
         let batch = db.batch()
@@ -917,7 +987,7 @@ private extension FirebaseFirestoreService {
         }
     }
 
-    func decodeUserProfile(id: String, data: [String: Any]) throws -> UserProfile {
+    private func decodeUserProfile(id: String, data: [String: Any]) throws -> UserProfile {
         let displayName = data["displayName"] as? String ?? ""
         let roleRaw = data["role"] as? String
         let familyId = data["familyId"] as? String
@@ -926,7 +996,7 @@ private extension FirebaseFirestoreService {
         return UserProfile(id: id, displayName: displayName, role: role, familyId: familyId, createdAt: createdAt)
     }
 
-    func decodeFamily(id: String, data: [String: Any]) throws -> Family {
+    private func decodeFamily(id: String, data: [String: Any]) throws -> Family {
         let name = data["name"] as? String ?? "Family"
         let ownerId = data["ownerId"] as? String ?? ""
         let inviteCode = data["inviteCode"] as? String ?? ""
@@ -934,7 +1004,7 @@ private extension FirebaseFirestoreService {
         return Family(id: id, name: name, ownerId: ownerId, inviteCode: inviteCode, createdAt: createdAt)
     }
 
-    func fetchKids(familyId: String) async throws -> [Kid] {
+    private func fetchKids(familyId: String) async throws -> [Kid] {
         let familyRef = db.collection(Collection.families).document(familyId)
         let membersSnap = try await familyRef
             .collection(Collection.members)
@@ -950,7 +1020,38 @@ private extension FirebaseFirestoreService {
         return kids.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    func fetchChores(familyId: String) async throws -> [Chore] {
+    func fetchParents(familyId: String) async throws -> [Parent] {
+        let familyRef = db.collection(Collection.families).document(familyId)
+        let membersSnap = try await familyRef
+            .collection(Collection.members)
+            .whereField("role", isEqualTo: UserRole.parent.rawValue)
+            .getDocuments()
+
+        var parents: [Parent] = []
+        for document in membersSnap.documents {
+            let data = document.data()
+            let uid = document.documentID
+            let displayName = (data["displayName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let colorHex = (data["colorHex"] as? String) ?? Parent.defaultColorHex
+            if let displayName, !displayName.isEmpty {
+                parents.append(Parent(id: uid, name: displayName, colorHex: colorHex))
+                continue
+            }
+
+            // Fallback to users collection for name if needed
+            if let userDoc = try? await db.collection(Collection.users).document(uid).getDocument(),
+               let userName = (userDoc.data()? ["displayName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !userName.isEmpty {
+                parents.append(Parent(id: uid, name: userName, colorHex: colorHex))
+            } else {
+                parents.append(Parent(id: uid, name: "Parent", colorHex: colorHex))
+            }
+        }
+
+        return parents.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private func fetchChores(familyId: String) async throws -> [Chore] {
         let snapshot = try await db.collection(Collection.families).document(familyId).collection(Collection.chores).getDocuments()
         return snapshot.documents.compactMap { document in
             do {
@@ -962,7 +1063,7 @@ private extension FirebaseFirestoreService {
         }
     }
 
-    func fetchRewards(familyId: String) async throws -> [Reward] {
+    private func fetchRewards(familyId: String) async throws -> [Reward] {
         let snapshot = try await db.collection(Collection.families).document(familyId).collection(Collection.rewards).getDocuments()
         return snapshot.documents.compactMap { document in
             do {
@@ -974,14 +1075,14 @@ private extension FirebaseFirestoreService {
         }
     }
 
-    func decodeKid(id: String, data: [String: Any]) throws -> Kid {
+    private func decodeKid(id: String, data: [String: Any]) throws -> Kid {
         let name = data["displayName"] as? String ?? data["name"] as? String ?? ""
         let colorHex = data["colorHex"] as? String ?? Kid.defaultColorHex
         let coins = data["coins"] as? Int ?? 0
         return Kid(id: id, name: name, colorHex: colorHex, coins: coins)
     }
 
-    func decodeChore(id: String, data: [String: Any]) throws -> Chore {
+    private func decodeChore(id: String, data: [String: Any]) throws -> Chore {
         let name = data["name"] as? String ?? ""
         let assignedTo = data["assignedTo"] as? [String] ?? []
         let dueTimestamp = data["dueDate"] as? Timestamp
@@ -995,7 +1096,7 @@ private extension FirebaseFirestoreService {
         return Chore(id: UUID(uuidString: id) ?? UUID(), name: name, assignedTo: assignedTo, dueDate: dueDate, rewardCoins: rewardCoins, punishmentCoins: punishmentCoins, frequency: frequency, paused: paused, icon: icon)
     }
 
-    func decodeReward(id: String, data: [String: Any]) throws -> Reward {
+    private func decodeReward(id: String, data: [String: Any]) throws -> Reward {
         let name = data["name"] as? String ?? ""
         let cost = data["cost"] as? Int ?? 0
         let details = data["details"] as? String ?? ""
@@ -1003,9 +1104,23 @@ private extension FirebaseFirestoreService {
         return Reward(id: UUID(uuidString: id) ?? UUID(), name: name, cost: cost, details: details, icon: icon)
     }
 
-    func generateInviteCode(length: Int = 6) -> String {
+    private func generateInviteCode(length: Int = 6) -> String {
         let characters = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
         return String((0..<length).compactMap { _ in characters.randomElement() })
+    }
+
+    private func randomParentColorHex() -> String {
+        // A small, friendly palette
+        let palette = ["#4F46E5", "#EF4444", "#10B981", "#F59E0B", "#3B82F6", "#8B5CF6", "#EC4899"]
+        return palette.randomElement() ?? "#4F46E5"
+    }
+    
+    private func storedParentColorsRemoveFamily(familyId: String) {
+        // Placeholder for syncing with backend if needed
+    }
+    
+    private func storedParentColorsRemoveMember(familyId: String, parentUid: String) {
+        // Placeholder for syncing with backend if needed
     }
 }
 #endif
@@ -1025,6 +1140,7 @@ final class MockFirestoreService: FirestoreService {
     private var storedSubmissionsByFamily: [String: [Submission]] = [:]
     private var storedHistoryByFamily: [String: [HistoryEntry]] = [:]
     private var reversedHistoryEntryIdsByFamily: [String: Set<UUID>] = [:]
+    private var storedParentColorsByFamily: [String: [String: String]] = [:] // familyId -> (parentUid -> colorHex)
 
     func fetchUserProfile(uid: String) async throws -> UserProfile? {
         storedProfiles[uid]
@@ -1036,10 +1152,11 @@ final class MockFirestoreService: FirestoreService {
 
     func createFamily(named name: String, owner profile: UserProfile) async throws -> Family {
         let id = UUID().uuidString
-        let family = Family(id: id, name: name, ownerId: profile.id, inviteCode: generateInviteCode(), createdAt: Date())
+        let family = Family(id: id, name: name, ownerId: profile.id, inviteCode: "", createdAt: Date())
         storedFamilies[id] = family
         storedFamilyData[id] = FamilyDataSnapshot(family: family, kids: [], chores: [], rewards: [])
         storedMembersByFamily[id] = [profile.id: .parent]
+        storedParentColorsByFamily[id] = [profile.id: randomParentColorHex()]
         return family
     }
 
@@ -1103,6 +1220,12 @@ final class MockFirestoreService: FirestoreService {
         members[profile.id] = invite.role
         storedMembersByFamily[family.id] = members
 
+        if invite.role == .parent {
+            var colors = storedParentColorsByFamily[family.id] ?? [:]
+            if colors[profile.id] == nil { colors[profile.id] = randomParentColorHex() }
+            storedParentColorsByFamily[family.id] = colors
+        }
+
         return (family, invite.role)
     }
 
@@ -1128,12 +1251,13 @@ final class MockFirestoreService: FirestoreService {
             storedFamilies.removeValue(forKey: familyId)
             storedFamilyData.removeValue(forKey: familyId)
             storedMembersByFamily.removeValue(forKey: familyId)
-            // Remove invites for that family
             storedInvitesByCode = storedInvitesByCode.filter { $0.value.familyId != familyId }
+            storedParentColorsByFamily.removeValue(forKey: familyId)
         } else {
             // Otherwise, remove only this member
             members.removeValue(forKey: profile.id)
             storedMembersByFamily[familyId] = members
+            storedParentColorsByFamily[familyId]?.removeValue(forKey: profile.id)
         }
     }
 
@@ -1158,12 +1282,14 @@ final class MockFirestoreService: FirestoreService {
             storedSubmissionsByFamily.removeValue(forKey: familyId)
             storedHistoryByFamily.removeValue(forKey: familyId)
             reversedHistoryEntryIdsByFamily.removeValue(forKey: familyId)
+            storedParentColorsByFamily.removeValue(forKey: familyId)
             storedProfiles.removeValue(forKey: profile.id)
             return
         }
 
         if storedMembersByFamily[familyId]?[profile.id] != nil {
             storedMembersByFamily[familyId]?.removeValue(forKey: profile.id)
+            storedParentColorsByFamily[familyId]?.removeValue(forKey: profile.id)
         }
 
         if !remainingParents.isEmpty, var family = storedFamilies[familyId], family.ownerId == profile.id {
@@ -1238,13 +1364,29 @@ final class MockFirestoreService: FirestoreService {
     }
 
     func fetchFamilySnapshot(familyId: String) async throws -> FamilyDataSnapshot {
-        if let snapshot = storedFamilyData[familyId] {
-            return snapshot
-        }
         guard let family = storedFamilies[familyId] else {
             throw NSError(domain: "MockFirestoreService", code: 404, userInfo: [NSLocalizedDescriptionKey: "Family not found."])
         }
-        let snapshot = FamilyDataSnapshot(family: family, kids: [], chores: [], rewards: [])
+        let memberRoles = storedMembersByFamily[familyId] ?? [:]
+        let colors = storedParentColorsByFamily[familyId] ?? [:]
+        let parents: [Parent] = memberRoles
+            .filter { $0.value == .parent }
+            .map { uid, _ in
+                let name = storedProfiles[uid]?.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let display = (name?.isEmpty == false ? name! : "Parent")
+                let hex = colors[uid] ?? Parent.defaultColorHex
+                return Parent(id: uid, name: display, colorHex: hex)
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+
+        if var snapshot = storedFamilyData[familyId] {
+            snapshot.family = family
+            snapshot.parents = parents
+            storedFamilyData[familyId] = snapshot
+            return snapshot
+        }
+
+        let snapshot = FamilyDataSnapshot(family: family, kids: [], parents: parents, chores: [], rewards: [])
         storedFamilyData[familyId] = snapshot
         return snapshot
     }
@@ -1277,6 +1419,12 @@ final class MockFirestoreService: FirestoreService {
         } else {
             throw NSError(domain: "MockFirestoreService", code: 404, userInfo: [NSLocalizedDescriptionKey: "Family not found."])
         }
+    }
+
+    func updateParentColor(familyId: String, parentUid: String, colorHex: String) async throws {
+        var colors = storedParentColorsByFamily[familyId] ?? [:]
+        colors[parentUid] = colorHex
+        storedParentColorsByFamily[familyId] = colors
     }
 
     func saveKids(_ kids: [Kid], familyId: String) async throws {
@@ -1491,4 +1639,10 @@ final class MockFirestoreService: FirestoreService {
         let characters = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
         return String((0..<length).compactMap { _ in characters.randomElement() })
     }
+
+    private func randomParentColorHex() -> String {
+        let palette = ["#4F46E5", "#EF4444", "#10B981", "#F59E0B", "#3B82F6", "#8B5CF6", "#EC4899"]
+        return palette.randomElement() ?? "#4F46E5"
+    }
 }
+

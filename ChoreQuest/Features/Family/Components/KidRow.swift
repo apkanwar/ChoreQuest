@@ -28,8 +28,9 @@ struct KidRow: View {
 
             Spacer()
 
-            Image(systemName: "chevron.right")
-                .foregroundStyle(.secondary)
+            Image(systemName: "pencil")
+                .foregroundStyle(.primary)
+                .accessibilityLabel("Edit")
         }
         .appRowBackground(color: tileBackground)
         .contentShape(Rectangle())

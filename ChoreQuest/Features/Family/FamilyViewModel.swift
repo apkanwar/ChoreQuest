@@ -4,17 +4,25 @@ import Combine
 final class FamilyViewModel: ObservableObject {
 
     @Published private(set) var kids: [Kid]
+    @Published private(set) var parents: [Parent]
 
     // MARK: - Family/Account
     @Published var familyInviteCode: String = ""
 
-    init(kids: [Kid] = []) {
+    init(kids: [Kid] = [], parents: [Parent] = []) {
         self.kids = kids
+        self.parents = parents
     }
 
     func replaceKids(_ kids: [Kid]) {
         withAnimation(.easeInOut(duration: 0.2)) {
             self.kids = kids
+        }
+    }
+
+    func replaceParents(_ parents: [Parent]) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            self.parents = parents
         }
     }
 
@@ -47,6 +55,16 @@ final class FamilyViewModel: ObservableObject {
         }
     }
 
+    func updateParentColor(parentId: String, to newColor: Color) {
+        guard let idx = parents.firstIndex(where: { $0.id == parentId }) else { return }
+        parents[idx] = parents[idx].updatingColor(newColor)
+    }
+
+    func replaceParent(_ parent: Parent) {
+        guard let idx = parents.firstIndex(where: { $0.id == parent.id }) else { return }
+        parents[idx] = parent
+    }
+
     func updateAssignments(
         forKidNamed kidName: String,
         with selectedChoreIDs: Set<UUID>,
@@ -75,6 +93,7 @@ final class FamilyViewModel: ObservableObject {
     func logout() {
         // TODO: Implement logout
         kids.removeAll()
+        parents.removeAll()
         familyInviteCode = ""
     }
 }

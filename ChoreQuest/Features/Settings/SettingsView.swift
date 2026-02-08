@@ -131,7 +131,12 @@ private extension SettingsView {
                 get: { session.allChoresPaused },
                 set: { newValue in session.setAllChoresPaused(newValue) }
             )) {
-                Label("Pause All Chores", systemImage: "pause.circle")
+                if session.allChoresPaused {
+                    Label("Pause All Chores", systemImage: "pause.circle")
+                        .accessibilityLabel("Pause All Chores")
+                } else {
+                    Label("Pause All Chores", systemImage: "pause.circle")
+                }
             }
         }
     }
@@ -167,23 +172,37 @@ private extension SettingsView {
                     Task { await createInvite(role: .kid) }
                 } label: {
                     Label("Create Kid Invite", systemImage: "person.2.badge.key")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .layoutPriority(1)
                 }
+                .buttonStyle(.borderless)
                 Spacer()
-                if let code = latestKidInviteCode {
-                    Text(code)
-                        .font(.monospaced(.body)())
-                        .onTapGesture {
-                            #if canImport(UIKit)
-                            UIPasteboard.general.string = code
-                            #endif
-                            toastMessage = "Copied"
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
-                                showToast = true
-                            }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                                withAnimation(.easeInOut(duration: 0.25)) { showToast = false }
-                            }
-                        }
+                HStack(spacing: 8) {
+                    if let code = latestKidInviteCode {
+                        Text(code)
+                            .font(.monospaced(.body)())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    } else {
+                        Text("")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Button {
+                        guard let code = latestKidInviteCode else { return }
+                        copyInviteCode(code)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.subheadline)
+                            .frame(width: 28, height: 28)
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(latestKidInviteCode == nil)
+                    .background(Color(.systemGray5))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             }
 
@@ -193,23 +212,37 @@ private extension SettingsView {
                     Task { await createInvite(role: .parent) }
                 } label: {
                     Label("Create Parent Invite", systemImage: "person.badge.key")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .layoutPriority(1)
                 }
+                .buttonStyle(.borderless)
                 Spacer()
-                if let code = latestParentInviteCode {
-                    Text(code)
-                        .font(.monospaced(.body)())
-                        .onTapGesture {
-                            #if canImport(UIKit)
-                            UIPasteboard.general.string = code
-                            #endif
-                            toastMessage = "Copied"
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
-                                showToast = true
-                            }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                                withAnimation(.easeInOut(duration: 0.25)) { showToast = false }
-                            }
-                        }
+                HStack(spacing: 8) {
+                    if let code = latestParentInviteCode {
+                        Text(code)
+                            .font(.monospaced(.body)())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    } else {
+                        Text("")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Button {
+                        guard let code = latestParentInviteCode else { return }
+                        copyInviteCode(code)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.subheadline)
+                            .frame(width: 28, height: 28)
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(latestParentInviteCode == nil)
+                    .background(Color(.systemGray5))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
             }
         }
@@ -316,11 +349,24 @@ private extension SettingsView {
             await MainActor.run { toastMessage = error.localizedDescription; showToast = true }
         }
     }
-
+    
     func sessionCreateInvite(familyId: String, role: UserRole) async throws -> FamilyInvite {
         try await sessionCreateInviteProxy(familyId: familyId, role: role)
     }
     
+    func copyInviteCode(_ code: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = code
+        #endif
+        toastMessage = "Copied"
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+            showToast = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            withAnimation(.easeInOut(duration: 0.25)) { showToast = false }
+        }
+    }
+
     func leaveFamilyTapped() {
         // Build warning message based on role
         var message = "Leaving this family will remove you from all associated data."

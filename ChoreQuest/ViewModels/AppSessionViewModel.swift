@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import SwiftUI
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -290,6 +291,21 @@ final class AppSessionViewModel: ObservableObject {
             }
             await setProcessing(false)
         }
+    }
+
+    func updateMyParentColor(to newColor: Color) async {
+        guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else { return }
+        guard let hex = newColor.hexString else { return }
+        await setProcessing(true)
+        do {
+            try await firestoreService.updateParentColor(familyId: familyId, parentUid: profile.id, colorHex: hex)
+            await MainActor.run {
+                self.familyViewModel.updateParentColor(parentId: profile.id, to: newColor)
+            }
+        } catch {
+            handle(error)
+        }
+        await setProcessing(false)
     }
 
     func submitChoreEvidence(chore: Chore, photoData: Data) async {
@@ -674,6 +690,7 @@ private extension AppSessionViewModel {
             await MainActor.run {
                 self.currentFamily = snapshot.family
                 self.familyViewModel.replaceKids(snapshot.kids)
+                self.familyViewModel.replaceParents(snapshot.parents)
                 self.choresViewModel.replace(chores: snapshot.chores)
                 self.choresViewModel.replaceAvailableKids(with: snapshot.kids.map(\.name))
                 self.rewardsViewModel.replace(rewards: snapshot.rewards)
@@ -694,6 +711,7 @@ private extension AppSessionViewModel {
     func clearFamilyData() {
         isSyncSuspended = true
         familyViewModel.replaceKids([])
+        familyViewModel.replaceParents([])
         choresViewModel.replace(chores: [])
         choresViewModel.replaceAvailableKids(with: [])
         rewardsViewModel.replace(rewards: [])
@@ -954,3 +972,4 @@ final class PreviewAuthService: AuthService {
     func deleteCurrentUser() async throws {}
 }
 #endif
+

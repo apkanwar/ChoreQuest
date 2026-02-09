@@ -51,8 +51,8 @@ struct KidRewardsScreen: View {
 
 private extension KidRewardsScreen {
     var currentKidStars: Int {
-        guard let displayName = session.profile?.displayName else { return 0 }
-        return familyVM.kids.first(where: { $0.name == displayName })?.coins ?? 0
+        guard let kidId = session.profile?.id else { return 0 }
+        return familyVM.kids.first(where: { $0.id == kidId })?.stars ?? 0
     }
 }
 
@@ -62,7 +62,7 @@ private extension KidRewardsScreen {
         KidRewardsScreen()
             .environmentObject(AppSessionViewModel.previewKidSession())
             .environmentObject(RewardsViewModel(rewards: Reward.previewList))
-            .environmentObject(FamilyViewModel(kids: [Kid(name: "Kenny Kid", coins: 60)]))
+            .environmentObject(FamilyViewModel(kids: [Kid(id: "kid-preview", name: "Kenny Kid", stars: 60)]))
     }
 }
 #endif

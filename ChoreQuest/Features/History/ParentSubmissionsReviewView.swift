@@ -2,9 +2,16 @@ import SwiftUI
 
 struct ParentSubmissionsReviewView: View {
     @EnvironmentObject private var session: AppSessionViewModel
+    @EnvironmentObject private var familyVM: FamilyViewModel
 
     @State private var submissions: [Submission] = []
     @State private var isLoading = false
+    
+    private static let dateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "MMM dd, yyyy, h:mm a"
+        return df
+    }()
     @State private var errorMessage: String?
 
     var body: some View {
@@ -44,7 +51,7 @@ struct ParentSubmissionsReviewView: View {
                                         .background(statusColor(for: sub.status).opacity(0.2))
                                         .clipShape(Capsule())
                                 }
-                                Text("\(sub.kidName) • \(sub.createdAt.formatted(date: .numeric, time: .shortened))")
+                                Text("\(kidName(for: sub.kidUid)) • \(Self.dateFormatter.string(from: sub.createdAt))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Label(sub.type.displayName, systemImage: sub.type == .chore ? "checkmark.seal" : "gift")
@@ -57,8 +64,8 @@ struct ParentSubmissionsReviewView: View {
                                         .foregroundStyle(delta >= 0 ? Color.green : Color.red)
                                 }
 
-                                if let reviewer = sub.reviewerName, let reviewedAt = sub.reviewedAt {
-                                    Text("Reviewed by \(reviewer) • \(reviewedAt.formatted(date: .numeric, time: .shortened))")
+                                if let reviewer = reviewerName(for: sub.reviewerUid), let reviewedAt = sub.reviewedAt {
+                                    Text("Reviewed by \(reviewer) • \(Self.dateFormatter.string(from: reviewedAt))")
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
@@ -104,6 +111,15 @@ struct ParentSubmissionsReviewView: View {
 }
 
 private extension ParentSubmissionsReviewView {
+    func kidName(for kidId: String) -> String {
+        familyVM.kids.first(where: { $0.id == kidId })?.name ?? "Kid"
+    }
+
+    func reviewerName(for reviewerUid: String?) -> String? {
+        guard let reviewerUid else { return nil }
+        return familyVM.parents.first(where: { $0.id == reviewerUid })?.name
+    }
+
     func reload() async {
         await MainActor.run { isLoading = true }
         let list = await session.fetchSubmissions()

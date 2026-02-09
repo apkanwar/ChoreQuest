@@ -180,10 +180,9 @@ private extension KidRewardsView {
         }
     }
 
-    var kidName: String { session.profile?.displayName ?? "" }
-
-    var currentCoins: Int {
-        familyVM.kids.first(where: { $0.name == kidName })?.coins ?? 0
+    var currentStars: Int {
+        guard let kidId = session.profile?.id else { return 0 }
+        return familyVM.kids.first(where: { $0.id == kidId })?.stars ?? 0
     }
 
     var pendingCost: Int {
@@ -193,11 +192,11 @@ private extension KidRewardsView {
             .reduce(0, +)
     }
 
-    var availableCoins: Int {
-        max(0, currentCoins - pendingCost)
+    var availableStars: Int {
+        max(0, currentStars - pendingCost)
     }
 
-    func canAfford(_ reward: Reward) -> Bool { availableCoins >= reward.cost }
+    func canAfford(_ reward: Reward) -> Bool { availableStars >= reward.cost }
 
     func redeem(_ reward: Reward) {
         guard canAfford(reward) else {
@@ -309,7 +308,7 @@ private struct KidRewardTile: View {
 #Preview("Kid Rewards") {
     let session = AppSessionViewModel.previewKidSession()
     let rewardsVM = RewardsViewModel(rewards: Reward.previewList)
-    let familyVM = FamilyViewModel(kids: [Kid(name: "Kenny Kid", coins: 60)])
+    let familyVM = FamilyViewModel(kids: [Kid(name: "Kenny Kid", stars: 60)])
     return NavigationStack { KidRewardsView() }
         .environmentObject(session)
         .environmentObject(rewardsVM)

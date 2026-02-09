@@ -20,60 +20,57 @@ enum HistoryType: String, Codable, CaseIterable, Identifiable {
 struct HistoryEntry: Identifiable, Hashable, Codable {
     let id: UUID
     let type: HistoryType
-    var kidId: String?
-    let kidName: String
+    let kidId: String
     let title: String
     var icon: String?
-    let amount: Int // positive for coins added, negative for coins spent
+    let amount: Int // positive for stars added, negative for stars spent
     let timestamp: Date
 
     // Deep-linking to related content
     var submissionId: UUID?
+    var choreId: UUID?
+    var rewardId: UUID?
     var photoURL: String?
     var result: SubmissionStatus?
     var decidedByUid: String?
-    var decidedByName: String?
     var note: String?
     let reversedAt: Date?
     let reversedByUid: String?
-    let reversedByName: String?
 
     init(
         id: UUID = UUID(),
         type: HistoryType,
-        kidName: String,
+        kidId: String,
         title: String,
         icon: String? = nil,
         amount: Int,
         timestamp: Date = Date(),
         submissionId: UUID? = nil,
+        choreId: UUID? = nil,
+        rewardId: UUID? = nil,
         photoURL: String? = nil,
         result: SubmissionStatus? = nil,
         decidedByUid: String? = nil,
-        decidedByName: String? = nil,
         note: String? = nil,
         reversedAt: Date? = nil,
-        reversedByUid: String? = nil,
-        reversedByName: String? = nil,
-        kidId: String? = nil
+        reversedByUid: String? = nil
     ) {
         self.id = id
         self.type = type
-        self.kidName = kidName
+        self.kidId = kidId
         self.title = title
         self.icon = icon
         self.amount = amount
         self.timestamp = timestamp
         self.submissionId = submissionId
+        self.choreId = choreId
+        self.rewardId = rewardId
         self.photoURL = photoURL
         self.result = result
         self.decidedByUid = decidedByUid
-        self.decidedByName = decidedByName
         self.note = note
         self.reversedAt = reversedAt
         self.reversedByUid = reversedByUid
-        self.reversedByName = reversedByName
-        self.kidId = kidId
     }
 
     var isReversed: Bool { reversedAt != nil }
@@ -82,8 +79,8 @@ struct HistoryEntry: Identifiable, Hashable, Codable {
 #if DEBUG
 extension HistoryEntry {
     static let previewList: [HistoryEntry] = [
-        HistoryEntry(type: .choreCompleted, kidName: "Kenny Kid", title: "Make Bed", icon: "🛏️", amount: 10, submissionId: UUID(), photoURL: "https://example.com/photo.jpg", result: .approved, decidedByName: "Paula Parent"),
-        HistoryEntry(type: .rewardRedeemed, kidName: "Kenny Kid", title: "Movie Night", icon: "🎬", amount: 0, result: .rejected, decidedByName: "Paula Parent", note: "Already watched a movie")
+        HistoryEntry(type: .choreCompleted, kidId: "kid-123", title: "Make Bed", icon: "🛏️", amount: 10, submissionId: UUID(), choreId: UUID(), photoURL: "https://example.com/photo.jpg", result: .approved, decidedByUid: "parent-123"),
+        HistoryEntry(type: .rewardRedeemed, kidId: "kid-123", title: "Movie Night", icon: "🎬", amount: 0, rewardId: UUID(), result: .rejected, decidedByUid: "parent-123", note: "Already watched a movie")
     ]
 }
 #endif

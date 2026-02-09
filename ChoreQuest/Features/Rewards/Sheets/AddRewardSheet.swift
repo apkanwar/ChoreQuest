@@ -44,7 +44,7 @@ private extension AddRewardSheet {
         Section("Cost") {
             Stepper(value: $cost, in: 0...500) {
                 LabeledContent("Cost") {
-                    Text("\(cost) coins")
+                    Text("\(cost) stars")
                         .foregroundStyle(.secondary)
                 }
             }

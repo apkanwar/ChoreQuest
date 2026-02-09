@@ -122,14 +122,14 @@ private extension PlaceholderView {
     }
 
     var currentKidStars: Int {
-        guard let name = session.profile?.displayName else { return 0 }
-        return family.kids.first(where: { $0.name == name })?.coins ?? 0
+        guard let id = session.profile?.id else { return 0 }
+        return family.kids.first(where: { $0.id == id })?.stars ?? 0
     }
 }
 
 #if DEBUG
 #Preview("Kid Placeholder – Rewards") {
-    let familyVM = FamilyViewModel(kids: [Kid(name: "Kenny Kid", coins: 12)])
+    let familyVM = FamilyViewModel(kids: [Kid(id: "kid-preview", name: "Kenny Kid", stars: 12)])
     let session = AppSessionViewModel.previewKidSession(familyName: "Williams")
     let choresVM = ChoresViewModel()
     let rewardsVM = RewardsViewModel()

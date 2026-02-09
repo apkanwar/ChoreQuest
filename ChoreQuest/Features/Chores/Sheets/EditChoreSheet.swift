@@ -27,15 +27,24 @@ struct EditChoreSheet: View {
             .toolbar { toolbar }
             .scrollContentBackground(.hidden)
             .background(Color(.systemGroupedBackground))
+            .onAppear {
+                if draft.dueDate < minDueDate {
+                    draft.dueDate = minDueDate
+                }
+            }
         }
     }
 }
 
 private extension EditChoreSheet {
+    var minDueDate: Date {
+        Calendar.current.startOfDay(for: Date())
+    }
+
     var detailsSection: some View {
         Section("Details") {
             TextField("Chore name", text: $draft.name)
-            DatePicker("Due date", selection: $draft.dueDate, displayedComponents: .date)
+            DatePicker("Due date", selection: $draft.dueDate, in: minDueDate..., displayedComponents: .date)
             Picker("Frequency", selection: $draft.frequency) {
                 ForEach(Chore.Frequency.allCases) { freq in
                     Text(freq.displayName).tag(freq)
@@ -53,13 +62,13 @@ private extension EditChoreSheet {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
-                Text(draft.assignedTo.joined(separator: ", "))
+                Text(viewModel.displayNames(for: draft.assignedTo).joined(separator: ", "))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(viewModel.availableKids, id: \.self) { kid in
-                Toggle(kid, isOn: toggleBinding(for: kid))
+            ForEach(viewModel.availableKids) { kid in
+                Toggle(kid.name, isOn: toggleBinding(for: kid.id))
             }
 
             if !draft.assignedTo.isEmpty {
@@ -106,18 +115,18 @@ private extension EditChoreSheet {
         }
     }
 
-    func toggleBinding(for kid: String) -> Binding<Bool> {
+    func toggleBinding(for kidId: String) -> Binding<Bool> {
         Binding(
-            get: { draft.assignedTo.contains(kid) },
+            get: { draft.assignedTo.contains(kidId) },
             set: { isSelected in
                 if isSelected {
                     var updated = Set(draft.assignedTo)
-                    updated.insert(kid)
-                    draft.assignedTo = viewModel.availableKids.filter { updated.contains($0) }
+                    updated.insert(kidId)
+                    draft.assignedTo = viewModel.orderedAssigneeIds(from: updated)
                 } else {
                     var updated = Set(draft.assignedTo)
-                    updated.remove(kid)
-                    draft.assignedTo = viewModel.availableKids.filter { updated.contains($0) }
+                    updated.remove(kidId)
+                    draft.assignedTo = viewModel.orderedAssigneeIds(from: updated)
                 }
             }
         )
@@ -125,15 +134,15 @@ private extension EditChoreSheet {
 
     var rewardSection: some View {
         Section("Rewards & Consequences") {
-            Stepper(value: $draft.rewardCoins, in: 0...500) {
+            Stepper(value: $draft.rewardStars, in: 0...500) {
                 LabeledContent("Reward") {
-                    Text("+\(draft.rewardCoins) stars")
+                    Text("+\(draft.rewardStars) stars")
                         .foregroundStyle(.secondary)
                 }
             }
-            Stepper(value: $draft.punishmentCoins, in: 0...500) {
+            Stepper(value: $draft.punishmentStars, in: 0...500) {
                 LabeledContent("Punishment") {
-                    Text("-\(draft.punishmentCoins) stars")
+                    Text("-\(draft.punishmentStars) stars")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -167,6 +176,13 @@ private extension EditChoreSheet {
 
 #if DEBUG
 #Preview("Edit Chore") {
-    EditChoreSheet(chore: .preview, viewModel: ChoresViewModel())
+    EditChoreSheet(
+        chore: .preview,
+        viewModel: ChoresViewModel(availableKids: [
+            Kid(id: "kid-1", name: "Akam"),
+            Kid(id: "kid-2", name: "Ashley"),
+            Kid(id: "kid-3", name: "Sunny")
+        ])
+    )
 }
 #endif

@@ -136,7 +136,7 @@ final class AppSessionViewModel: ObservableObject {
         Task {
             await setProcessing(true)
             do {
-                let profile = UserProfile(id: user.id, displayName: trimmed)
+                let profile = UserProfile(id: user.id, displayName: trimmed, lifetimeStars: 0)
                 try await firestoreService.saveUserProfile(profile)
                 self.profile = profile
                 state = .choosingRole(profile)
@@ -182,6 +182,13 @@ final class AppSessionViewModel: ObservableObject {
                 var updatedProfile = profile
                 updatedProfile.familyId = result.family.id
                 updatedProfile.role = result.role
+                if result.role == .kid {
+                    updatedProfile.stars = 0
+                    updatedProfile.lifetimeStars = 0
+                } else {
+                    updatedProfile.stars = nil
+                    updatedProfile.lifetimeStars = nil
+                }
                 try await firestoreService.saveUserProfile(updatedProfile)
                 self.profile = updatedProfile
                 await loadFamilyData(familyId: result.family.id)
@@ -204,7 +211,7 @@ final class AppSessionViewModel: ObservableObject {
     }
 
     /// Force-refresh family snapshot from the server and update local view models.
-    /// Use this when you need the latest coins/chores/rewards immediately.
+    /// Use this when you need the latest stars/chores/rewards immediately.
     func refreshFamilyFromServer() async {
         guard let familyId = self.profile?.familyId else { return }
         await loadFamilyData(familyId: familyId)
@@ -264,7 +271,27 @@ final class AppSessionViewModel: ObservableObject {
             do {
                 profile.displayName = trimmed
                 try await firestoreService.saveUserProfile(profile)
-                await MainActor.run { self.profile = profile }
+                await MainActor.run {
+                    self.profile = profile
+                    switch profile.role {
+                    case .kid:
+                        if let idx = self.familyViewModel.kids.firstIndex(where: { $0.id == profile.id }) {
+                            var updatedKids = self.familyViewModel.kids
+                            updatedKids[idx].name = trimmed
+                            self.familyViewModel.replaceKids(updatedKids)
+                            self.choresViewModel.updateKidName(id: profile.id, to: trimmed)
+                            self.choresViewModel.replaceAvailableKids(with: updatedKids)
+                        }
+                    case .parent:
+                        if let idx = self.familyViewModel.parents.firstIndex(where: { $0.id == profile.id }) {
+                            var updatedParents = self.familyViewModel.parents
+                            updatedParents[idx].name = trimmed
+                            self.familyViewModel.replaceParents(updatedParents)
+                        }
+                    case .none:
+                        break
+                    }
+                }
             } catch {
                 handle(error)
             }
@@ -321,10 +348,9 @@ final class AppSessionViewModel: ObservableObject {
                 id: submissionId,
                 type: .chore,
                 kidUid: profile.id,
-                kidName: profile.displayName,
                 choreId: chore.id,
                 choreName: chore.name,
-                rewardCoins: chore.rewardCoins,
+                rewardStars: chore.rewardStars,
                 storagePath: storagePath,
                 photoURL: downloadURL.absoluteString
             )
@@ -344,24 +370,24 @@ final class AppSessionViewModel: ObservableObject {
         do { return try await firestoreService.fetchHistory(familyId: familyId) } catch { handle(error); return [] }
     }
 
-    func redeemReward(_ reward: Reward, forKidNamed kidName: String, kidUid: String? = nil) async {
+    func redeemReward(_ reward: Reward, forKidId kidId: String) async {
         guard let profile = self.profile, let familyId = profile.familyId else { return }
-        guard let resolvedKidUid = kidUid ?? (profile.role == .kid ? profile.id : nil) else {
+        guard !kidId.isEmpty else {
             await MainActor.run {
                 self.errorMessage = "Unable to identify the kid account for this reward redemption."
             }
             return
         }
-        // Prevent submitting a reward request that would exceed available coins considering pending requests
+        // Prevent submitting a reward request that would exceed available stars considering pending requests
         if let familyId = self.profile?.familyId {
             do {
                 let submissions = try await self.firestoreService.fetchSubmissions(familyId: familyId)
                 let pendingCost = submissions
-                    .filter { $0.type == .reward && $0.status == .pending && $0.kidUid == resolvedKidUid }
+                    .filter { $0.type == .reward && $0.status == .pending && $0.kidUid == kidId }
                     .compactMap { $0.rewardCost }
                     .reduce(0, +)
-                let currentCoins = self.familyViewModel.kids.first(where: { $0.name == kidName })?.coins ?? 0
-                let available = max(0, currentCoins - pendingCost)
+                let currentStars = self.familyViewModel.kids.first(where: { $0.id == kidId })?.stars ?? 0
+                let available = max(0, currentStars - pendingCost)
                 if reward.cost > available {
                     await MainActor.run {
                         self.errorMessage = "Not enough stars available after pending requests."
@@ -370,8 +396,8 @@ final class AppSessionViewModel: ObservableObject {
                 }
             } catch {
                 // If we can't fetch submissions, fall back to a strict local check
-                let currentCoins = self.familyViewModel.kids.first(where: { $0.name == kidName })?.coins ?? 0
-                if reward.cost > currentCoins {
+                let currentStars = self.familyViewModel.kids.first(where: { $0.id == kidId })?.stars ?? 0
+                if reward.cost > currentStars {
                     await MainActor.run { self.errorMessage = "Not enough stars to redeem this reward." }
                     return
                 }
@@ -381,8 +407,7 @@ final class AppSessionViewModel: ObservableObject {
         do {
             let submission = Submission(
                 type: .reward,
-                kidUid: resolvedKidUid,
-                kidName: kidName,
+                kidUid: kidId,
                 rewardId: reward.id,
                 rewardName: reward.name,
                 rewardCost: reward.cost
@@ -401,7 +426,7 @@ final class AppSessionViewModel: ObservableObject {
 
     func redeemRewardAsCurrentKid(_ reward: Reward) async {
         guard let profile = self.profile else { return }
-        await redeemReward(reward, forKidNamed: profile.displayName, kidUid: profile.id)
+        await redeemReward(reward, forKidId: profile.id)
     }
 
     func reverseHistoryEntry(_ entry: HistoryEntry) async -> Bool {
@@ -414,19 +439,19 @@ final class AppSessionViewModel: ObservableObject {
                 familyId: familyId,
                 entryId: entry.id,
                 kidId: entry.kidId,
-                kidName: entry.kidName,
                 delta: delta,
-                reversedByUid: profile.id,
-                reversedByName: profile.displayName
+                reversedByUid: profile.id
             )
             success = true
+            await reopenChoreIfNeeded(for: entry)
             await MainActor.run {
+                let kidName = self.familyViewModel.kids.first(where: { $0.id == entry.kidId })?.name ?? "Kid"
                 if delta > 0 {
-                    self.infoMessage = "Returned \(delta) stars to \(entry.kidName)"
+                    self.infoMessage = "Returned \(delta) stars to \(kidName)"
                 } else if delta < 0 {
-                    self.infoMessage = "Removed \(abs(delta)) stars from \(entry.kidName)"
+                    self.infoMessage = "Removed \(abs(delta)) stars from \(kidName)"
                 } else {
-                    self.infoMessage = "Reversed entry for \(entry.kidName)"
+                    self.infoMessage = "Reversed entry for \(kidName)"
                 }
             }
         } catch {
@@ -445,6 +470,7 @@ final class AppSessionViewModel: ObservableObject {
                 // Clear local state and update profile
                 profile.familyId = nil
                 profile.role = nil
+                profile.stars = 0
                 try await firestoreService.saveUserProfile(profile)
                 await MainActor.run {
                     self.profile = profile
@@ -470,7 +496,7 @@ final class AppSessionViewModel: ObservableObject {
         guard let familyId = self.profile?.familyId else { return }
         await setProcessing(true)
         do {
-            try await firestoreService.updateSubmissionStatus(familyId: familyId, submissionId: sub.id, status: .approved, reviewer: profile?.displayName, rejectionReason: nil)
+            try await firestoreService.updateSubmissionStatus(familyId: familyId, submissionId: sub.id, status: .approved, rejectionReason: nil)
             handleApprovedChoreSubmission(sub)
         } catch {
             handle(error)
@@ -482,14 +508,7 @@ final class AppSessionViewModel: ObservableObject {
         guard let familyId = self.profile?.familyId else { return }
         await setProcessing(true)
         do {
-            try await firestoreService.updateSubmissionStatus(familyId: familyId, submissionId: sub.id, status: .rejected, reviewer: profile?.displayName, rejectionReason: reason)
-            if let path = sub.storagePath, !path.isEmpty {
-                do {
-                    try await storageService.delete(path: path)
-                } catch {
-                    handle(error)
-                }
-            }
+            try await firestoreService.updateSubmissionStatus(familyId: familyId, submissionId: sub.id, status: .rejected, rejectionReason: reason)
         } catch {
             handle(error)
         }
@@ -578,7 +597,8 @@ private extension AppSessionViewModel {
                         let submissions = try await self.firestoreService.fetchSubmissions(familyId: familyId)
                         if let latest = submissions.first, latest.createdAt > Date().addingTimeInterval(-35) {
                             await MainActor.run {
-                                self.recentNotification = "New submission from \(latest.kidName): \(latest.displayTitle)"
+                                let kidName = self.familyViewModel.kids.first(where: { $0.id == latest.kidUid })?.name ?? "Kid"
+                                self.recentNotification = "New submission from \(kidName): \(latest.displayTitle)"
                                 if let urlString = latest.photoURL, let url = URL(string: urlString) {
                                     self.deepLink = .submissionPhoto(submissionId: latest.id, photoURL: url)
                                 }
@@ -621,6 +641,7 @@ private extension AppSessionViewModel {
                             var fixedProfile = existingProfile
                             fixedProfile.familyId = nil
                             fixedProfile.role = nil
+                            fixedProfile.stars = 0
                             try await firestoreService.saveUserProfile(fixedProfile)
                             await MainActor.run {
                                 self.profile = fixedProfile
@@ -635,6 +656,7 @@ private extension AppSessionViewModel {
                         var fixedProfile = existingProfile
                         fixedProfile.familyId = nil
                         fixedProfile.role = nil
+                        fixedProfile.stars = 0
                         try? await firestoreService.saveUserProfile(fixedProfile)
                         await MainActor.run {
                             self.profile = fixedProfile
@@ -653,6 +675,7 @@ private extension AppSessionViewModel {
                         var fixedProfile = existingProfile
                         fixedProfile.familyId = nil
                         fixedProfile.role = nil
+                        fixedProfile.stars = 0
                         try? await firestoreService.saveUserProfile(fixedProfile)
                         await MainActor.run {
                             self.profile = fixedProfile
@@ -692,8 +715,19 @@ private extension AppSessionViewModel {
                 self.familyViewModel.replaceKids(snapshot.kids)
                 self.familyViewModel.replaceParents(snapshot.parents)
                 self.choresViewModel.replace(chores: snapshot.chores)
-                self.choresViewModel.replaceAvailableKids(with: snapshot.kids.map(\.name))
+                self.choresViewModel.replaceAvailableKids(with: snapshot.kids)
                 self.rewardsViewModel.replace(rewards: snapshot.rewards)
+                if var profile = self.profile, profile.role == .kid,
+                   let kid = snapshot.kids.first(where: { $0.id == profile.id }) {
+                    var updated = profile
+                    updated.displayName = kid.name
+                    updated.colorHex = kid.colorHex
+                    updated.stars = kid.stars
+                    updated.lifetimeStars = kid.lifetimeStars
+                    if updated != profile {
+                        self.profile = updated
+                    }
+                }
                 self.isSyncSuspended = false
                 Task { await self.processOverdueChores() }
             }
@@ -759,11 +793,36 @@ private extension AppSessionViewModel {
 
         switch chore.frequency {
         case .once:
-            choresViewModel.remove(chore)
+            var updated = chore
+            updated.paused = true
+            choresViewModel.update(updated)
         case .daily, .weekly, .monthly:
             var updated = chore
             updated.dueDate = nextDueDate(for: chore.frequency, from: chore.dueDate)
             choresViewModel.update(updated)
+        }
+    }
+
+    @MainActor
+    private func reopenChoreIfNeeded(for entry: HistoryEntry) {
+        guard entry.type == .choreCompleted, let choreId = entry.choreId else { return }
+        guard var chore = choresViewModel.chores.first(where: { $0.id == choreId }) else { return }
+
+        switch chore.frequency {
+        case .once:
+            if chore.paused {
+                chore.paused = false
+                choresViewModel.update(chore)
+            }
+        case .daily:
+            chore.dueDate = Calendar.current.date(byAdding: .day, value: -1, to: chore.dueDate) ?? chore.dueDate
+            choresViewModel.update(chore)
+        case .weekly:
+            chore.dueDate = Calendar.current.date(byAdding: .day, value: -7, to: chore.dueDate) ?? chore.dueDate
+            choresViewModel.update(chore)
+        case .monthly:
+            chore.dueDate = Calendar.current.date(byAdding: .month, value: -1, to: chore.dueDate) ?? chore.dueDate
+            choresViewModel.update(chore)
         }
     }
 
@@ -809,15 +868,13 @@ private extension AppSessionViewModel {
             // Consider overdue if due date is strictly before today (end of due day has passed)
             if Calendar.current.startOfDay(for: chore.dueDate) < today {
                 // Apply penalty to each assigned kid and write history entries
-                for kidName in chore.assignedTo {
-                    let kidId = familyViewModel.kids.first(where: { $0.name == kidName })?.id
-                    let penalty = -chore.punishmentCoins
-                    // Deduct punishment coins and reflect the change locally so subsequent syncs don't restore the old value.
+                for kidId in chore.assignedTo {
+                    let penalty = -chore.punishmentStars
+                    // Deduct punishment stars and reflect the change locally so subsequent syncs don't restore the old value.
                     let appliedPenalty: Int
                     do {
-                        appliedPenalty = try await self.firestoreService.updateKidCoins(
+                        appliedPenalty = try await self.firestoreService.updateKidStars(
                             kidId: kidId,
-                            kidName: kidName,
                             delta: penalty,
                             familyId: familyId
                         )
@@ -828,19 +885,19 @@ private extension AppSessionViewModel {
                     guard appliedPenalty != 0 else { continue }
 
                     await MainActor.run {
-                        self.familyViewModel.addCoins(toKidNamed: kidName, delta: appliedPenalty)
+                        self.familyViewModel.addStars(toKidId: kidId, delta: appliedPenalty)
                     }
 
                     // Add history entry for missed chore
                     let dueText = DateFormatter.localizedString(from: chore.dueDate, dateStyle: .medium, timeStyle: .none)
                     let entry = HistoryEntry(
                         type: .choreMissed,
-                        kidName: kidName,
+                        kidId: kidId,
                         title: chore.name,
                         icon: chore.icon,
                         amount: appliedPenalty,
-                        note: "Missed due on \(dueText)",
-                        kidId: kidId
+                        choreId: chore.id,
+                        note: "Missed due on \(dueText)"
                     )
                     do { try await self.firestoreService.addHistoryEntry(entry, familyId: familyId) } catch { /* non-fatal */ }
                 }
@@ -972,4 +1029,3 @@ final class PreviewAuthService: AuthService {
     func deleteCurrentUser() async throws {}
 }
 #endif
-

@@ -4,10 +4,11 @@ import Foundation
 struct Chore: Identifiable, Hashable, Codable {
     let id: UUID
     var name: String
+    // Stores kid user IDs.
     var assignedTo: [String]
     var dueDate: Date
-    var rewardCoins: Int
-    var punishmentCoins: Int
+    var rewardStars: Int
+    var punishmentStars: Int
     var frequency: Frequency
     var paused: Bool
     var icon: String
@@ -17,8 +18,8 @@ struct Chore: Identifiable, Hashable, Codable {
         name: String,
         assignedTo: [String],
         dueDate: Date,
-        rewardCoins: Int,
-        punishmentCoins: Int,
+        rewardStars: Int,
+        punishmentStars: Int,
         frequency: Frequency,
         paused: Bool = false,
         icon: String = "🧹"
@@ -27,8 +28,8 @@ struct Chore: Identifiable, Hashable, Codable {
         self.name = name
         self.assignedTo = assignedTo
         self.dueDate = dueDate
-        self.rewardCoins = rewardCoins
-        self.punishmentCoins = punishmentCoins
+        self.rewardStars = rewardStars
+        self.punishmentStars = punishmentStars
         self.frequency = frequency
         self.paused = paused
         self.icon = icon
@@ -50,10 +51,10 @@ struct Chore: Identifiable, Hashable, Codable {
 extension Chore {
     static let preview = Chore(
         name: "Make Bed",
-        assignedTo: ["Akam"],
+        assignedTo: ["kid-1"],
         dueDate: .now.addingTimeInterval(86400),
-        rewardCoins: 10,
-        punishmentCoins: 5,
+        rewardStars: 10,
+        punishmentStars: 5,
         frequency: .daily,
         paused: false,
         icon: "🛏️"
@@ -63,20 +64,20 @@ extension Chore {
         .preview,
         Chore(
             name: "Take out Trash",
-            assignedTo: ["Ashley"],
+            assignedTo: ["kid-2"],
             dueDate: .now.addingTimeInterval(172800),
-            rewardCoins: 8,
-            punishmentCoins: 5,
+            rewardStars: 8,
+            punishmentStars: 5,
             frequency: .weekly,
             paused: false,
             icon: "🗑️"
         ),
         Chore(
             name: "Do Homework",
-            assignedTo: ["Sunny"],
+            assignedTo: ["kid-3"],
             dueDate: .now.addingTimeInterval(259200),
-            rewardCoins: 12,
-            punishmentCoins: 6,
+            rewardStars: 12,
+            punishmentStars: 6,
             frequency: .daily,
             paused: false,
             icon: "📚"

@@ -153,21 +153,16 @@ private extension KidChoresView {
         .appCardStyle()
     }
 
-    var kidName: String {
-        (session.profile?.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     var assignedChores: [Chore] {
-        choresVM.chores.filter { chore in
-            let target = kidName.lowercased()
-            let isAssigned = chore.assignedTo.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.contains(target)
-            return isAssigned && !chore.paused
+        guard let kidId = session.profile?.id else { return [] }
+        return choresVM.chores.filter { chore in
+            chore.assignedTo.contains(kidId) && !chore.paused
         }
     }
 
     var currentKidStars: Int {
-        guard let name = session.profile?.displayName else { return 0 }
-        return familyVM.kids.first(where: { $0.name == name })?.coins ?? 0
+        guard let kidId = session.profile?.id else { return 0 }
+        return familyVM.kids.first(where: { $0.id == kidId })?.stars ?? 0
     }
 
     var isErrorPresented: Binding<Bool> {
@@ -300,14 +295,14 @@ private struct KidChoreRow: View {
 
     private var rewardLine: some View {
         HStack(spacing: 12) {
-            Label("+\(chore.rewardCoins)", systemImage: "star.circle")
+            Label("+\(chore.rewardStars)", systemImage: "star.circle")
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Capsule().fill(Color.green.opacity(0.25)))
 
             Divider().frame(height: 12)
 
-            Label("-\(chore.punishmentCoins)", systemImage: "exclamationmark.triangle")
+            Label("-\(chore.punishmentStars)", systemImage: "exclamationmark.triangle")
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Capsule().fill(Color.orange.opacity(0.25)))
@@ -323,15 +318,15 @@ private struct KidChoreRow: View {
     let session = AppSessionViewModel.previewKidSession()
     var chores = Chore.previewList
     if !chores.isEmpty {
-        chores[0].assignedTo = ["Kenny Kid"]
+        chores[0].assignedTo = ["kid-preview"]
         chores[0].paused = false
         // Ensure due date is today or later so it shows clearly
         if chores[0].dueDate < Date() {
             chores[0].dueDate = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
         }
     }
-    let choresVM = ChoresViewModel(chores: chores, availableKids: ["Kenny Kid"]) 
-    let familyVM = FamilyViewModel(kids: [Kid(name: "Kenny Kid", coins: 12)])
+    let choresVM = ChoresViewModel(chores: chores, availableKids: [Kid(id: "kid-preview", name: "Kenny Kid")]) 
+    let familyVM = FamilyViewModel(kids: [Kid(id: "kid-preview", name: "Kenny Kid", stars: 12)])
     return NavigationStack { KidChoresView() }
         .environmentObject(session)
         .environmentObject(choresVM)

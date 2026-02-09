@@ -24,7 +24,7 @@ struct EditKidSheet: View {
                 savingsSection
                 deleteSection
             }
-            .navigationTitle("Edit Kid")
+            .navigationTitle("Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .scrollContentBackground(.hidden)
@@ -42,7 +42,7 @@ struct EditKidSheet: View {
 
 private extension EditKidSheet {
     var detailsSection: some View {
-        Section("Details") {
+        Section("") {
             TextField("Kid's name", text: $draft.name)
             #if os(iOS)
             .textInputAutocapitalization(.words)
@@ -63,7 +63,7 @@ private extension EditKidSheet {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(chore.icon) \(chore.name)")
                             if !chore.assignedTo.isEmpty {
-                                Text("Assigned: \(chore.assignedTo.joined(separator: ", "))")
+                                Text("Assigned: \(choresViewModel.displayNames(for: chore.assignedTo).joined(separator: ", "))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -76,8 +76,8 @@ private extension EditKidSheet {
 
     var savingsSection: some View {
         Section("Savings") {
-            LabeledContent("Coins") {
-                Text("\(kid.coins) coins")
+            LabeledContent("Star Count") {
+                Text("\(kid.stars) stars")
                     .foregroundStyle(.secondary)
             }
         }
@@ -122,7 +122,7 @@ private extension EditKidSheet {
 
     func loadAssignments() {
         let assigned = choresViewModel.chores
-            .filter { $0.assignedTo.contains(kid.name) }
+            .filter { $0.assignedTo.contains(kid.id) }
             .map(\.id)
         selectedChoreIDs = Set(assigned)
     }
@@ -150,14 +150,14 @@ private extension EditKidSheet {
             Button(role: .destructive) {
                 showDeleteConfirmation = true
             } label: {
-                Label("Delete Kid", systemImage: "trash")
+                Label("Remove from Family", systemImage: "trash")
             }
         }
     }
 }
 
 #if DEBUG
-#Preview("Edit Kid") {
+#Preview("Kid Details") {
     EditKidSheet(kid: Kid.previewList.first!, viewModel: FamilyViewModel())
         .environmentObject(ChoresViewModel())
 }

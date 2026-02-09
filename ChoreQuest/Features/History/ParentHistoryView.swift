@@ -27,7 +27,7 @@ struct ParentHistoryView: View {
 
     @State private var entries: [HistoryEntry] = []
     @State private var selectedType: HistoryType? = nil
-    @State private var selectedKid: String = "Child"
+    @State private var selectedKidId: String = "all"
     @State private var isLoading = false
     @State private var selectedPage: Int = 0
 
@@ -43,6 +43,7 @@ struct ParentHistoryView: View {
     @State private var isPresentingSettings = false
 
     private let isPreview: Bool
+    private let allKidsOption = "all"
 
     init(
         previewEntries: [HistoryEntry] = [],
@@ -58,7 +59,7 @@ struct ParentHistoryView: View {
 
     var body: some View {
         NavigationStack {
-            AppScreen(headerTopOffset: 0, allowsScroll: false) {
+            AppScreen(headerTopOffset: 32, allowsScroll: false) {
                 VStack(spacing: AppSpacing.section) {
                     modePicker
                     TabView(selection: $selectedPage) {
@@ -119,7 +120,7 @@ struct ParentHistoryView: View {
                         if success {
                             await reloadAll()
                             await MainActor.run {
-                                toastMessage = reversalToastMessage(for: entry.kidName, delta: delta)
+                                toastMessage = reversalToastMessage(for: kidName(for: entry.kidId), delta: delta)
                                 withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { showToast = true }
                             }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
@@ -197,6 +198,8 @@ private extension ParentHistoryView {
                     ForEach(submissions) { sub in
                         SubmissionRowView(
                             sub: sub,
+                            kidName: kidName(for: sub.kidUid),
+                            reviewerName: reviewerName(for: sub.reviewerUid),
                             onApprove: { approve(sub) },
                             onReject: { reject(sub) },
                             onTapPhoto: {
@@ -232,6 +235,8 @@ private extension ParentHistoryView {
                         ForEach(filteredEntries) { entry in
                             HistoryEntryRowView(
                                 entry: entry,
+                                kidName: kidName(for: entry.kidId),
+                                decidedByName: reviewerName(for: entry.decidedByUid),
                                 onTapPhoto: {
                                     if let urlString = entry.photoURL, let url = URL(string: urlString) {
                                         selectedPhotoURL = url
@@ -265,10 +270,11 @@ private extension ParentHistoryView {
 
             Spacer(minLength: 12)
 
-            let kidOptions: [String] = (["Child"] + Array(Set(familyVM.kids.map { $0.name } + entries.map { $0.kidName }))).sorted()
-            Picker("Kid", selection: $selectedKid) {
-                ForEach(kidOptions, id: \.self) { name in
-                    Text(name).tag(name)
+            let sortedKidIds = Array(Set(familyVM.kids.map { $0.id }.filter { !$0.isEmpty } + entries.map { $0.kidId }.filter { !$0.isEmpty })).sorted()
+            let kidOptions: [String] = [allKidsOption] + sortedKidIds
+            Picker("Kid", selection: $selectedKidId) {
+                ForEach(kidOptions, id: \.self) { kidId in
+                    Text(kidId == allKidsOption ? "Child" : kidName(for: kidId)).tag(kidId)
                 }
             }
             .pickerStyle(.menu)
@@ -278,7 +284,7 @@ private extension ParentHistoryView {
     var filteredEntries: [HistoryEntry] {
         entries.filter { entry in
             let matchesType = selectedType.map { $0 == entry.type } ?? true
-            let matchesKid = selectedKid == "Child" || entry.kidName == selectedKid
+            let matchesKid = selectedKidId == allKidsOption || entry.kidId == selectedKidId
             return matchesType && matchesKid
         }
     }
@@ -398,13 +404,30 @@ private extension ParentHistoryView {
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .shadow(radius: 4)
     }
+
+    func kidName(for kidId: String) -> String {
+        familyVM.kids.first(where: { $0.id == kidId })?.name ?? "Kid"
+    }
+
+    func reviewerName(for reviewerUid: String?) -> String? {
+        guard let reviewerUid else { return nil }
+        return familyVM.parents.first(where: { $0.id == reviewerUid })?.name
+    }
 }
 
 private struct SubmissionRowView: View {
     let sub: Submission
+    let kidName: String
+    let reviewerName: String?
     let onApprove: () -> Void
     let onReject: () -> Void
     let onTapPhoto: () -> Void
+    
+    private static let dateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "MMM dd, yyyy, h:mm a"
+        return df
+    }()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -418,8 +441,8 @@ private struct SubmissionRowView: View {
                         Spacer()
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        Label(sub.kidName, systemImage: "person")
-                        Label(sub.createdAt.formatted(date: .numeric, time: .shortened), systemImage: "calendar")
+                        Label(kidName, systemImage: "person")
+                        Label(Self.dateFormatter.string(from: sub.createdAt), systemImage: "calendar")
                     }
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -441,8 +464,8 @@ private struct SubmissionRowView: View {
                                 .background(Capsule().fill((delta >= 0 ? Color.green : Color.red).opacity(0.25)))
                         }
                     }
-                    if let reviewer = sub.reviewerName, let reviewedAt = sub.reviewedAt {
-                        Text("Reviewed by \(reviewer) • \(reviewedAt.formatted(date: .numeric, time: .shortened))")
+                    if let reviewer = reviewerName, let reviewedAt = sub.reviewedAt {
+                        Text("Reviewed by \(reviewer) • \(Self.dateFormatter.string(from: reviewedAt))")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -521,6 +544,8 @@ private struct SubmissionRowView: View {
 
 private struct HistoryEntryRowView: View {
     let entry: HistoryEntry
+    let kidName: String
+    let decidedByName: String?
     let onTapPhoto: () -> Void
     var onReversePenalty: (() -> Void)? = nil
 
@@ -534,7 +559,7 @@ private struct HistoryEntryRowView: View {
                 amountBadge
             }
             VStack(alignment: .leading, spacing: 4) {
-                Label(entry.kidName, systemImage: "person")
+                Label(kidName, systemImage: "person")
                 Label(formattedDate(entry.timestamp), systemImage: "calendar")
             }
             .font(.subheadline)
@@ -592,9 +617,9 @@ private struct HistoryEntryRowView: View {
     private func resultText(_ result: SubmissionStatus) -> String {
         switch result {
         case .approved:
-            return "Approved by \(entry.decidedByName ?? "Parent")"
+            return "Approved by \(decidedByName ?? "Parent")"
         case .rejected:
-            return "Rejected by \(entry.decidedByName ?? "Parent")"
+            return "Rejected by \(decidedByName ?? "Parent")"
         case .pending:
             return "Pending"
         }

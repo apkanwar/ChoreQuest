@@ -10,8 +10,8 @@ struct AddChoreSheet: View {
     @State private var name: String = ""
     @State private var selectedAssignees: Set<String> = []
     @State private var dueDate: Date = .now
-    @State private var rewardCoins: Int = 10
-    @State private var punishmentCoins: Int = 5
+    @State private var rewardStars: Int = 10
+    @State private var punishmentStars: Int = 5
     @State private var frequency: Chore.Frequency = .daily
     @State private var icon: String = "🧹"
     @FocusState private var emojiFieldFocused: Bool
@@ -30,15 +30,24 @@ struct AddChoreSheet: View {
             .toolbar { toolbar }
             .scrollContentBackground(.hidden)
             .background(Color(.systemGroupedBackground))
+            .onAppear {
+                if dueDate < minDueDate {
+                    dueDate = minDueDate
+                }
+            }
         }
     }
 }
 
 private extension AddChoreSheet {
+    var minDueDate: Date {
+        Calendar.current.startOfDay(for: Date())
+    }
+
     var detailsSection: some View {
         Section("Details") {
             TextField("Chore name", text: $name)
-            DatePicker("Due date", selection: $dueDate, displayedComponents: .date)
+            DatePicker("Due date", selection: $dueDate, in: minDueDate..., displayedComponents: .date)
             Picker("Frequency", selection: $frequency) {
                 ForEach(Chore.Frequency.allCases) { freq in
                     Text(freq.displayName).tag(freq)
@@ -60,8 +69,8 @@ private extension AddChoreSheet {
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(viewModel.availableKids, id: \.self) { kid in
-                Toggle(kid, isOn: binding(for: kid))
+            ForEach(viewModel.availableKids) { kid in
+                Toggle(kid.name, isOn: binding(for: kid.id))
             }
 
             if !selectedAssignees.isEmpty {
@@ -114,34 +123,34 @@ private extension AddChoreSheet {
         }
     }
 
-    func binding(for kid: String) -> Binding<Bool> {
+    func binding(for kidId: String) -> Binding<Bool> {
         Binding(
-            get: { selectedAssignees.contains(kid) },
+            get: { selectedAssignees.contains(kidId) },
             set: { isSelected in
                 if isSelected {
-                    selectedAssignees.insert(kid)
+                    selectedAssignees.insert(kidId)
                 } else {
-                    selectedAssignees.remove(kid)
+                    selectedAssignees.remove(kidId)
                 }
             }
         )
     }
 
     func sortedAssignees(from selections: Set<String>) -> [String] {
-        viewModel.availableKids.filter { selections.contains($0) }
+        viewModel.orderedAssigneeNames(from: selections)
     }
 
     var rewardSection: some View {
         Section("Rewards & Consequences") {
-            Stepper(value: $rewardCoins, in: 0...500) {
+            Stepper(value: $rewardStars, in: 0...500) {
                 LabeledContent("Reward") {
-                    Text("+\(rewardCoins) coins")
+                    Text("+\(rewardStars) stars")
                         .foregroundStyle(.secondary)
                 }
             }
-            Stepper(value: $punishmentCoins, in: 0...500) {
+            Stepper(value: $punishmentStars, in: 0...500) {
                 LabeledContent("Punishment") {
-                    Text("-\(punishmentCoins) coins")
+                    Text("-\(punishmentStars) stars")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -165,13 +174,13 @@ private extension AddChoreSheet {
 
     func save() {
         guard !trimmedName.isEmpty else { return }
-        let assignees = sortedAssignees(from: selectedAssignees)
+        let assignees = viewModel.orderedAssigneeIds(from: selectedAssignees)
         let newChore = Chore(
             name: trimmedName,
             assignedTo: assignees,
             dueDate: dueDate,
-            rewardCoins: rewardCoins,
-            punishmentCoins: punishmentCoins,
+            rewardStars: rewardStars,
+            punishmentStars: punishmentStars,
             frequency: frequency,
             icon: icon
         )
@@ -182,6 +191,12 @@ private extension AddChoreSheet {
 
 #if DEBUG
 #Preview("Add Chore") {
-    AddChoreSheet(viewModel: ChoresViewModel())
+    AddChoreSheet(
+        viewModel: ChoresViewModel(availableKids: [
+            Kid(id: "kid-1", name: "Akam"),
+            Kid(id: "kid-2", name: "Ashley"),
+            Kid(id: "kid-3", name: "Sunny")
+        ])
+    )
 }
 #endif

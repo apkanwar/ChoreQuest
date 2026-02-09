@@ -74,7 +74,7 @@ struct RewardRow: View {
     }
 
     private var rewardCost: some View {
-        Label("\(reward.cost) coins", systemImage: "star.circle")
+        Label("\(reward.cost) stars", systemImage: "star.circle")
             .labelStyle(.titleAndIcon)
             .font(.footnote)
             .foregroundStyle(.secondary)
@@ -97,4 +97,3 @@ struct RewardRow: View {
         .padding()
 }
 #endif
-

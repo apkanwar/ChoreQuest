@@ -5,11 +5,11 @@ import SwiftUI
 final class ChoresViewModel: ObservableObject {
 
     @Published private(set) var chores: [Chore]
-    @Published private(set) var availableKids: [String]
+    @Published private(set) var availableKids: [Kid]
 
     init(
         chores: [Chore] = [],
-        availableKids: [String] = []
+        availableKids: [Kid] = []
     ) {
         self.chores = chores
         self.availableKids = availableKids
@@ -21,8 +21,8 @@ final class ChoresViewModel: ObservableObject {
         }
     }
 
-    func replaceAvailableKids(with names: [String]) {
-        availableKids = names
+    func replaceAvailableKids(with kids: [Kid]) {
+        availableKids = kids
     }
 
     func add(_ chore: Chore) {
@@ -43,39 +43,45 @@ final class ChoresViewModel: ObservableObject {
         chores[index] = chore
     }
 
-    func assign(ids: Set<UUID>, to assignee: String) {
-        let assignees = assignee.isEmpty ? [] : [assignee]
+    func assign(ids: Set<UUID>, to assigneeId: String) {
+        let assignees = assigneeId.isEmpty ? [] : [assigneeId]
         for index in chores.indices where ids.contains(chores[index].id) {
             chores[index].assignedTo = assignees
         }
     }
 
-    func renameKid(from oldName: String, to newName: String) {
+    func updateKidName(id: String, to newName: String) {
         let trimmedNew = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !oldName.isEmpty, !trimmedNew.isEmpty else { return }
-        if let index = availableKids.firstIndex(of: oldName) {
-            availableKids[index] = trimmedNew
-        } else if !availableKids.contains(trimmedNew) {
-            availableKids.append(trimmedNew)
-        }
-
-        for index in chores.indices where chores[index].assignedTo.contains(oldName) {
-            chores[index].assignedTo = chores[index].assignedTo.map { $0 == oldName ? trimmedNew : $0 }
+        guard !id.isEmpty, !trimmedNew.isEmpty else { return }
+        if let index = availableKids.firstIndex(where: { $0.id == id }) {
+            var kid = availableKids[index]
+            kid.name = trimmedNew
+            availableKids[index] = kid
         }
     }
 
-    func removeKid(named name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        availableKids.removeAll { $0 == trimmed }
+    func removeKid(id: String) {
+        guard !id.isEmpty else { return }
+        availableKids.removeAll { $0.id == id }
         for index in chores.indices {
-            chores[index].assignedTo.removeAll { $0 == trimmed }
+            chores[index].assignedTo.removeAll { $0 == id }
         }
     }
 
-    func orderedAssignees(from names: Set<String>) -> [String] {
-        let ordered = availableKids.filter { names.contains($0) }
-        let extras = names.subtracting(ordered)
+    func orderedAssigneeIds(from ids: Set<String>) -> [String] {
+        let ordered = availableKids.map(\.id).filter { ids.contains($0) }
+        let extras = ids.subtracting(ordered)
         return ordered + extras.sorted()
+    }
+
+    func orderedAssigneeNames(from ids: Set<String>) -> [String] {
+        let lookup = Dictionary(uniqueKeysWithValues: availableKids.map { ($0.id, $0.name) })
+        return orderedAssigneeIds(from: ids).compactMap { lookup[$0] ?? $0 }
+    }
+
+    func displayNames(for assigneeIds: [String]) -> [String] {
+        guard !assigneeIds.isEmpty else { return [] }
+        let lookup = Dictionary(uniqueKeysWithValues: availableKids.map { ($0.id, $0.name) })
+        return assigneeIds.compactMap { lookup[$0] ?? $0 }
     }
 }

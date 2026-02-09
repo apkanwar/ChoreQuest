@@ -3,14 +3,14 @@ import SwiftUI
 #if DEBUG
 extension Kid {
     static var preview: Kid {
-        Kid(name: "Alex", colorHex: Color.blue.hexString ?? Kid.defaultColorHex, coins: 12)
+        Kid(id: "kid-1", name: "Alex", colorHex: Color.blue.hexString ?? Kid.defaultColorHex, stars: 12)
     }
 
     static var previewList: [Kid] {
         [
-            Kid(name: "Alex", colorHex: Color.blue.hexString ?? Kid.defaultColorHex, coins: 12),
-            Kid(name: "Bella", colorHex: Color.pink.hexString ?? Kid.defaultColorHex, coins: 8),
-            Kid(name: "Charlie", colorHex: Color.green.hexString ?? Kid.defaultColorHex, coins: 20)
+            Kid(id: "kid-1", name: "Alex", colorHex: Color.blue.hexString ?? Kid.defaultColorHex, stars: 12),
+            Kid(id: "kid-2", name: "Bella", colorHex: Color.pink.hexString ?? Kid.defaultColorHex, stars: 8),
+            Kid(id: "kid-3", name: "Charlie", colorHex: Color.green.hexString ?? Kid.defaultColorHex, stars: 20)
         ]
     }
 }

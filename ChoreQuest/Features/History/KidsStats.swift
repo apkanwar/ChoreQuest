@@ -79,14 +79,13 @@ struct KidsStats: View {
     }
 
     private var currentKidStars: Int {
-        guard let displayName = session.profile?.displayName else { return 0 }
-        return familyVM.kids.first(where: { $0.name == displayName })?.coins ?? 0
+        guard let kidId = session.profile?.id else { return 0 }
+        return familyVM.kids.first(where: { $0.id == kidId })?.stars ?? 0
     }
 
     private var sortedLeaderboardItems: [LeaderboardItem] {
         let items: [LeaderboardItem] = familyVM.kids.map { kid in
-            let lifetime = lifetimeStars(for: kid.name)
-            return LeaderboardItem(name: kid.name, current: kid.coins, lifetime: lifetime, color: .accentColor)
+            return LeaderboardItem(name: kid.name, current: kid.stars, lifetime: kid.lifetimeStars, color: .accentColor)
         }
         switch leaderboardFilter {
         case .current:
@@ -144,8 +143,8 @@ struct KidsStats: View {
     @ViewBuilder
     private var rewardsHistorySection: some View {
         if session.profile?.role == .kid {
-            let kidName = session.profile?.displayName ?? ""
-            let rewards = history.filter { $0.type == .rewardRedeemed && $0.kidName == kidName }
+            let kidId = session.profile?.id ?? ""
+            let rewards = history.filter { $0.type == .rewardRedeemed && $0.kidId == kidId }
             VStack(alignment: .leading, spacing: AppSpacing.section) {
                 if rewards.isEmpty {
                     ContentUnavailableView("No Rewards Redeemed Yet", systemImage: "gift")
@@ -200,18 +199,14 @@ struct KidsStats: View {
         }
     }
 
-    private func lifetimeStars(for kidName: String) -> Int {
-        // Lifetime should sum only positive earnings (e.g., choreCompleted, penaltyReversed if positive) and ignore redemptions or negative entries.
-        history.filter { $0.kidName == kidName && $0.amount > 0 }.map { $0.amount }.reduce(0, +)
-    }
 }
 
 #if DEBUG
 #Preview("Kids Stats") {
     let familyVM = FamilyViewModel(kids: [
-        Kid(name: "Alex", coins: 20),
-        Kid(name: "Bella", coins: 15),
-        Kid(name: "Charlie", coins: 10)
+        Kid(name: "Alex", stars: 20),
+        Kid(name: "Bella", stars: 15),
+        Kid(name: "Charlie", stars: 10)
     ])
     let choresVM = ChoresViewModel()
     let rewardsVM = RewardsViewModel()

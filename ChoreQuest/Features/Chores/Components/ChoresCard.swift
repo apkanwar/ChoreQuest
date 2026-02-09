@@ -61,15 +61,26 @@ private extension ChoresCard {
 
 #if DEBUG
 #Preview("Chores Card") {
+    let choresVM = ChoresViewModel(availableKids: [
+        Kid(id: "kid-1", name: "Akam"),
+        Kid(id: "kid-2", name: "Ashley"),
+        Kid(id: "kid-3", name: "Sunny")
+    ])
     ChoresCard(
         chores: Chore.previewList,
         onEdit: { _ in }
     )
     .padding()
     .background(AppColors.background)
+    .environmentObject(choresVM)
 }
 
 #Preview("Chores Card Selecting") {
+    let choresVM = ChoresViewModel(availableKids: [
+        Kid(id: "kid-1", name: "Akam"),
+        Kid(id: "kid-2", name: "Ashley"),
+        Kid(id: "kid-3", name: "Sunny")
+    ])
     ChoresCard(
         chores: Chore.previewList,
         onEdit: { _ in },
@@ -79,14 +90,17 @@ private extension ChoresCard {
     )
     .padding()
     .background(AppColors.background)
+    .environmentObject(choresVM)
 }
 
 #Preview("Chores Card Empty") {
+    let choresVM = ChoresViewModel()
     ChoresCard(
         chores: [],
         onEdit: { _ in }
     )
     .padding()
     .background(AppColors.background)
+    .environmentObject(choresVM)
 }
 #endif

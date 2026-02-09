@@ -21,7 +21,7 @@ struct KidRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(kid.name)
                     .font(.headline)
-                Text("\(kid.coins) Stars Saved")
+                Text("\(kid.stars) Stars Saved")
                     .foregroundStyle(.secondary)
                     .font(.subheadline)
             }
@@ -43,7 +43,7 @@ struct KidRow: View {
 #if DEBUG
 @available(iOS 17.0, *)
 #Preview("Kid Row", traits: .sizeThatFitsLayout) {
-    KidRow(kid: Kid.previewList.first ?? Kid(name: "Preview", colorHex: Kid.defaultColorHex, coins: 0))
+    KidRow(kid: Kid.previewList.first ?? Kid(name: "Preview", colorHex: Kid.defaultColorHex, stars: 0))
         .padding()
 }
 #endif

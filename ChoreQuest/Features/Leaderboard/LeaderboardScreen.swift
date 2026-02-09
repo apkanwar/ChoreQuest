@@ -11,16 +11,16 @@ struct LeaderboardScreen: View {
         familyVM.kids.map { kid in
             LeaderboardItem(
                 name: kid.name,
-                current: kid.coins,
-                lifetime: kid.coins,
+                current: kid.stars,
+                lifetime: kid.lifetimeStars,
                 color: kid.color
             )
         }
     }
 
     private var currentKidStars: Int {
-        guard let name = session.profile?.displayName else { return 0 }
-        return familyVM.kids.first(where: { $0.name == name })?.coins ?? 0
+        guard let kidId = session.profile?.id else { return 0 }
+        return familyVM.kids.first(where: { $0.id == kidId })?.stars ?? 0
     }
 
     var body: some View {
@@ -90,8 +90,8 @@ struct LeaderboardScreen_Previews: PreviewProvider {
     static var previews: some View {
         let familyVM = FamilyViewModel()
         familyVM.replaceKids([
-            Kid(name: "Alice", colorHex: "#FF5733", coins: 150),
-            Kid(name: "Bob", colorHex: "#3380FF", coins: 230)
+            Kid(name: "Alice", colorHex: "#FF5733", stars: 150),
+            Kid(name: "Bob", colorHex: "#3380FF", stars: 230)
         ])
         let session = AppSessionViewModel.previewParentSession()
 
@@ -103,4 +103,3 @@ struct LeaderboardScreen_Previews: PreviewProvider {
     }
 }
 #endif
-

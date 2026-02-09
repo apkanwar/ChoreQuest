@@ -36,22 +36,22 @@ final class FamilyViewModel: ObservableObject {
         kids[index] = kid
 
         if originalKid.name != kid.name {
-            choresViewModel.renameKid(from: originalKid.name, to: kid.name)
+            choresViewModel.updateKidName(id: kid.id, to: kid.name)
         }
 
-        performAssignmentUpdate(forKidNamed: kid.name, with: assignedChoreIDs, choresViewModel: choresViewModel)
+        performAssignmentUpdate(forKidId: kid.id, with: assignedChoreIDs, choresViewModel: choresViewModel)
     }
 
     func removeKid(_ kid: Kid, choresViewModel: ChoresViewModel) {
         kids.removeAll { $0.id == kid.id }
-        choresViewModel.removeKid(named: kid.name)
+        choresViewModel.removeKid(id: kid.id)
     }
 
-    func addCoins(toKidNamed name: String, delta: Int) {
-        guard !name.isEmpty, delta != 0 else { return }
-        if let idx = kids.firstIndex(where: { $0.name == name }) {
+    func addStars(toKidId id: String, delta: Int) {
+        guard !id.isEmpty, delta != 0 else { return }
+        if let idx = kids.firstIndex(where: { $0.id == id }) {
             // Keep the local balance in sync with backend clamping behavior.
-            kids[idx].coins = max(0, kids[idx].coins + delta)
+            kids[idx].stars = max(0, kids[idx].stars + delta)
         }
     }
 
@@ -66,11 +66,11 @@ final class FamilyViewModel: ObservableObject {
     }
 
     func updateAssignments(
-        forKidNamed kidName: String,
+        forKidId kidId: String,
         with selectedChoreIDs: Set<UUID>,
         choresViewModel: ChoresViewModel
     ) {
-        performAssignmentUpdate(forKidNamed: kidName, with: selectedChoreIDs, choresViewModel: choresViewModel)
+        performAssignmentUpdate(forKidId: kidId, with: selectedChoreIDs, choresViewModel: choresViewModel)
     }
 
     // MARK: - Family management stubs
@@ -100,24 +100,24 @@ final class FamilyViewModel: ObservableObject {
 
 private extension FamilyViewModel {
     func performAssignmentUpdate(
-        forKidNamed kidName: String,
+        forKidId kidId: String,
         with selectedChoreIDs: Set<UUID>,
         choresViewModel: ChoresViewModel
     ) {
-        guard !kidName.isEmpty else { return }
+        guard !kidId.isEmpty else { return }
 
         for chore in choresViewModel.chores {
             var updatedChore = chore
             var assignees = Set(updatedChore.assignedTo)
 
             if selectedChoreIDs.contains(chore.id) {
-                if assignees.insert(kidName).inserted {
-                    updatedChore.assignedTo = choresViewModel.orderedAssignees(from: assignees)
+                if assignees.insert(kidId).inserted {
+                    updatedChore.assignedTo = choresViewModel.orderedAssigneeIds(from: assignees)
                     choresViewModel.update(updatedChore)
                 }
             } else {
-                if assignees.remove(kidName) != nil {
-                    updatedChore.assignedTo = choresViewModel.orderedAssignees(from: assignees)
+                if assignees.remove(kidId) != nil {
+                    updatedChore.assignedTo = choresViewModel.orderedAssigneeIds(from: assignees)
                     choresViewModel.update(updatedChore)
                 }
             }

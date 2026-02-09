@@ -7,6 +7,7 @@ struct ChoreRow: View {
     let chore: Chore
     var isSelecting: Bool = false
     var isSelected: Bool = false
+    @EnvironmentObject private var choresViewModel: ChoresViewModel
 
     private var accentColor: Color {
         let palette: [Color] = [.pink, .yellow, .green, .orange, .purple, .teal, .blue]
@@ -82,7 +83,8 @@ struct ChoreRow: View {
     }
 
     private var metaLine: some View {
-        let assignee = chore.assignedTo.isEmpty ? "N/A" : chore.assignedTo.joined(separator: ", ")
+        let assignees = choresViewModel.displayNames(for: chore.assignedTo)
+        let assignee = assignees.isEmpty ? "N/A" : assignees.joined(separator: ", ")
         let dateText = chore.dueDate.formatted(.dateTime.month(.abbreviated).day())
 
         return HStack(spacing: 10) {
@@ -111,14 +113,14 @@ struct ChoreRow: View {
 
     private var rewardLine: some View {
         HStack(spacing: 12) {
-            Label("+\(chore.rewardCoins)", systemImage: "star.circle")
+            Label("+\(chore.rewardStars)", systemImage: "star.circle")
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Capsule().fill(Color.green.opacity(0.25)))
 
             Divider().frame(height: 12)
 
-            Label("-\(chore.punishmentCoins)", systemImage: "exclamationmark.triangle")
+            Label("-\(chore.punishmentStars)", systemImage: "exclamationmark.triangle")
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Capsule().fill(Color.orange.opacity(0.25)))
@@ -131,19 +133,36 @@ struct ChoreRow: View {
 #if DEBUG
 @available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, *)
 #Preview("Chore Row", traits: .sizeThatFitsLayout) {
+    let choresVM = ChoresViewModel(availableKids: [
+        Kid(id: "kid-1", name: "Akam"),
+        Kid(id: "kid-2", name: "Ashley"),
+        Kid(id: "kid-3", name: "Sunny")
+    ])
     ChoreRow(chore: .preview)
         .padding()
+        .environmentObject(choresVM)
 }
 
 @available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, *)
 #Preview("Chore Row Selecting", traits: .sizeThatFitsLayout) {
+    let choresVM = ChoresViewModel(availableKids: [
+        Kid(id: "kid-1", name: "Akam"),
+        Kid(id: "kid-2", name: "Ashley"),
+        Kid(id: "kid-3", name: "Sunny")
+    ])
     ChoreRow(chore: .preview, isSelecting: true, isSelected: true)
         .padding()
+        .environmentObject(choresVM)
 }
 
 // Fallback previews for earlier OS versions
 struct ChoreRow_Previews: PreviewProvider {
     static var previews: some View {
+        let choresVM = ChoresViewModel(availableKids: [
+            Kid(id: "kid-1", name: "Akam"),
+            Kid(id: "kid-2", name: "Ashley"),
+            Kid(id: "kid-3", name: "Sunny")
+        ])
         Group {
             ChoreRow(chore: .preview)
                 .padding()
@@ -153,8 +172,8 @@ struct ChoreRow_Previews: PreviewProvider {
                 .padding()
                 .previewDisplayName("Chore Row Selecting")
         }
+        .environmentObject(choresVM)
         .previewLayout(.sizeThatFits)
     }
 }
 #endif
-

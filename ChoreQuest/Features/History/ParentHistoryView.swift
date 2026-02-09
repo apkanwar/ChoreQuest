@@ -200,6 +200,7 @@ private extension ParentHistoryView {
                             sub: sub,
                             kidName: kidName(for: sub.kidUid),
                             reviewerName: reviewerName(for: sub.reviewerUid),
+                            rewardIcon: resolvedRewardIcon(for: sub),
                             onApprove: { approve(sub) },
                             onReject: { reject(sub) },
                             onTapPhoto: {
@@ -328,6 +329,22 @@ private extension ParentHistoryView {
         return icon
     }
 
+    func rewardIcon(for submission: Submission) -> String? {
+        if let rewardId = submission.rewardId,
+           let reward = rewardsVM.rewards.first(where: { $0.id == rewardId }) {
+            return sanitizedIcon(reward.icon)
+        }
+        if let rewardName = submission.rewardName,
+           let reward = rewardsVM.rewards.first(where: { $0.name == rewardName }) {
+            return sanitizedIcon(reward.icon)
+        }
+        return nil
+    }
+
+    func resolvedRewardIcon(for submission: Submission) -> String {
+        return rewardIcon(for: submission) ?? "🎁"
+    }
+
     private var errorBinding: Binding<Bool> {
         Binding(
             get: { session.errorMessage != nil },
@@ -419,6 +436,7 @@ private struct SubmissionRowView: View {
     let sub: Submission
     let kidName: String
     let reviewerName: String?
+    let rewardIcon: String
     let onApprove: () -> Void
     let onReject: () -> Void
     let onTapPhoto: () -> Void
@@ -449,7 +467,7 @@ private struct SubmissionRowView: View {
                     .lineLimit(1)
                     
                     HStack(spacing: 8) {
-                        Label(sub.type.displayName, systemImage: sub.type == .chore ? "checkmark.seal" : "gift")
+                        submissionTypeLabel
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 6)
@@ -524,12 +542,21 @@ private struct SubmissionRowView: View {
                     Image(systemName: "photo")
                         .foregroundStyle(Color.secondary)
                 } else {
-                    Text("🎁")
+                    Text(rewardIcon)
                         .font(.title2)
                         .foregroundStyle(Color.secondary)
                 }
             }
             .frame(width: 64, height: 64)
+        }
+    }
+
+    @ViewBuilder
+    private var submissionTypeLabel: some View {
+        if sub.type == .chore {
+            Label(sub.type.displayName, systemImage: "checkmark.seal")
+        } else {
+            Text(sub.type.displayName)
         }
     }
 

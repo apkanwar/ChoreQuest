@@ -3,6 +3,7 @@ import SwiftUI
 struct KidsStats: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @EnvironmentObject private var familyVM: FamilyViewModel
+    @EnvironmentObject private var rewardsVM: RewardsViewModel
 
     enum LeaderboardFilter: String, CaseIterable, Identifiable {
         case current
@@ -144,7 +145,11 @@ struct KidsStats: View {
     private var rewardsHistorySection: some View {
         if session.profile?.role == .kid {
             let kidId = session.profile?.id ?? ""
-            let rewards = history.filter { $0.type == .rewardRedeemed && $0.kidId == kidId }
+            let rewards = history.filter {
+                $0.type == .rewardRedeemed &&
+                $0.kidId == kidId &&
+                $0.result != .rejected
+            }
             VStack(alignment: .leading, spacing: AppSpacing.section) {
                 if rewards.isEmpty {
                     ContentUnavailableView("No Rewards Redeemed Yet", systemImage: "gift")
@@ -155,14 +160,10 @@ struct KidsStats: View {
                             ForEach(rewards) { entry in
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack {
-                                        Text("🎁")
+                                        Text(resolvedRewardIcon(for: entry))
                                         Text(entry.title).font(.headline)
                                         Spacer()
-                                        Text("-\(abs(entry.amount))")
-                                            .font(.footnote)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(Capsule().fill(Color.red.opacity(0.25)))
+                                        rewardAmountBadge(for: entry.amount)
                                     }
                                     Label(entry.timestamp.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
                                         .font(.caption)
@@ -199,6 +200,40 @@ struct KidsStats: View {
         }
     }
 
+    private func resolvedRewardIcon(for entry: HistoryEntry) -> String {
+        if let icon = sanitizedIcon(entry.icon) {
+            return icon
+        }
+        if let rewardId = entry.rewardId,
+           let reward = rewardsVM.rewards.first(where: { $0.id == rewardId }),
+           let icon = sanitizedIcon(reward.icon) {
+            return icon
+        }
+        if let reward = rewardsVM.rewards.first(where: { $0.name == entry.title }),
+           let icon = sanitizedIcon(reward.icon) {
+            return icon
+        }
+        return "🎁"
+    }
+
+    private func sanitizedIcon(_ icon: String?) -> String? {
+        guard let icon = icon?.trimmingCharacters(in: .whitespacesAndNewlines), !icon.isEmpty else {
+            return nil
+        }
+        return icon
+    }
+
+    @ViewBuilder
+    private func rewardAmountBadge(for amount: Int) -> some View {
+        let isPositive = amount >= 0
+        Label(isPositive ? "+\(amount)" : "\(amount)", systemImage: "star.circle")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Capsule().fill((isPositive ? Color.green : Color.red).opacity(0.25)))
+    }
+
 }
 
 #if DEBUG
@@ -221,5 +256,6 @@ struct KidsStats: View {
     return KidsStats()
         .environmentObject(session)
         .environmentObject(familyVM)
+        .environmentObject(rewardsVM)
 }
 #endif

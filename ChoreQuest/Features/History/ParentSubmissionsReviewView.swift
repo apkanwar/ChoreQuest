@@ -3,6 +3,7 @@ import SwiftUI
 struct ParentSubmissionsReviewView: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @EnvironmentObject private var familyVM: FamilyViewModel
+    @EnvironmentObject private var rewardsVM: RewardsViewModel
 
     @State private var submissions: [Submission] = []
     @State private var isLoading = false
@@ -33,8 +34,14 @@ struct ParentSubmissionsReviewView: View {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .fill(Color(.secondarySystemBackground))
-                                    Image(systemName: sub.type == .chore ? "photo" : "gift")
-                                        .foregroundStyle(.secondary)
+                                    if sub.type == .chore {
+                                        Image(systemName: "photo")
+                                            .foregroundStyle(.secondary)
+                                    } else {
+                                        Text(resolvedRewardIcon(for: sub))
+                                            .font(.title2)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                                 .frame(width: 80, height: 80)
                             }
@@ -54,7 +61,7 @@ struct ParentSubmissionsReviewView: View {
                                 Text("\(kidName(for: sub.kidUid)) • \(Self.dateFormatter.string(from: sub.createdAt))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                Label(sub.type.displayName, systemImage: sub.type == .chore ? "checkmark.seal" : "gift")
+                                submissionTypeLabel(for: sub)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
 
@@ -120,6 +127,38 @@ private extension ParentSubmissionsReviewView {
         return familyVM.parents.first(where: { $0.id == reviewerUid })?.name
     }
 
+    func rewardIcon(for submission: Submission) -> String? {
+        if let rewardId = submission.rewardId,
+           let reward = rewardsVM.rewards.first(where: { $0.id == rewardId }) {
+            return sanitizedIcon(reward.icon)
+        }
+        if let rewardName = submission.rewardName,
+           let reward = rewardsVM.rewards.first(where: { $0.name == rewardName }) {
+            return sanitizedIcon(reward.icon)
+        }
+        return nil
+    }
+
+    func resolvedRewardIcon(for submission: Submission) -> String {
+        return rewardIcon(for: submission) ?? "🎁"
+    }
+
+    func sanitizedIcon(_ icon: String?) -> String? {
+        guard let icon = icon?.trimmingCharacters(in: .whitespacesAndNewlines), !icon.isEmpty else {
+            return nil
+        }
+        return icon
+    }
+
+    @ViewBuilder
+    func submissionTypeLabel(for sub: Submission) -> some View {
+        if sub.type == .chore {
+            Label(sub.type.displayName, systemImage: "checkmark.seal")
+        } else {
+            Text(sub.type.displayName)
+        }
+    }
+
     func reload() async {
         await MainActor.run { isLoading = true }
         let list = await session.fetchSubmissions()
@@ -157,5 +196,7 @@ private extension ParentSubmissionsReviewView {
     let session = AppSessionViewModel.previewParentSession()
     return ParentSubmissionsReviewView()
         .environmentObject(session)
+        .environmentObject(FamilyViewModel())
+        .environmentObject(RewardsViewModel())
 }
 #endif

@@ -4,7 +4,6 @@ struct KidRewardsScreen: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @EnvironmentObject private var familyVM: FamilyViewModel
 
-    @State private var isPresentingNotifications = false
     @State private var isPresentingSettings = false
 
     var body: some View {
@@ -27,21 +26,12 @@ struct KidRewardsScreen: View {
                 .accessibilityLabel("Stars \(currentKidStars)")
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { isPresentingNotifications = true } label: {
-                    Image(systemName: "bell")
-                        .imageScale(.large)
-                }
-                .accessibilityLabel("Notifications")
-
                 Button { isPresentingSettings = true } label: {
                     Image(systemName: "gearshape")
                         .imageScale(.large)
                 }
                 .accessibilityLabel("Settings")
             }
-        }
-        .sheet(isPresented: $isPresentingNotifications) {
-            NotificationsView()
         }
         .sheet(isPresented: $isPresentingSettings) {
             SettingsView()

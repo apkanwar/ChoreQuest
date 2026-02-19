@@ -4,7 +4,6 @@ struct LeaderboardScreen: View {
     @EnvironmentObject private var familyVM: FamilyViewModel
     @EnvironmentObject private var session: AppSessionViewModel
 
-    @State private var isPresentingNotifications = false
     @State private var isPresentingSettings = false
 
     private var leaderboardItems: [LeaderboardItem] {
@@ -53,19 +52,11 @@ struct LeaderboardScreen: View {
                 .accessibilityLabel("Stars \(currentKidStars)")
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { isPresentingNotifications = true } label: {
-                    Image(systemName: "bell")
-                }
-                .accessibilityLabel("Notifications")
-
                 Button { isPresentingSettings = true } label: {
                     Image(systemName: "gearshape")
                 }
                 .accessibilityLabel("Settings")
             }
-        }
-        .sheet(isPresented: $isPresentingNotifications) {
-            NotificationsView()
         }
         .sheet(isPresented: $isPresentingSettings) {
             SettingsView()

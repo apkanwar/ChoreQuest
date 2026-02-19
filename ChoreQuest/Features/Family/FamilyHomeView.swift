@@ -6,7 +6,6 @@ struct FamilyHomeView: View {
 
     @State private var selectedKid: Kid?
     @State private var isPresentingSettings = false
-    @State private var isPresentingNotifications = false
     @State private var selectedParent: Parent?
 
     var body: some View {
@@ -38,16 +37,8 @@ struct FamilyHomeView: View {
                 FamilySettingsView()
                     .environmentObject(session)
             }
-            .sheet(isPresented: $isPresentingNotifications) {
-                NotificationsView()
-            }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { isPresentingNotifications = true } label: {
-                        Image(systemName: "bell")
-                    }
-                    .accessibilityLabel("Notifications")
-
                     Button { isPresentingSettings = true } label: {
                         Image(systemName: "gearshape")
                     }
@@ -85,4 +76,3 @@ private extension FamilyHomeView {
         .environmentObject(rewardsVM)
 }
 #endif
-

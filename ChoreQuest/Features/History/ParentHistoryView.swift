@@ -39,7 +39,6 @@ struct ParentHistoryView: View {
     @State private var showReversalAlert = false
     @State private var showToast = false
     @State private var toastMessage = ""
-    @State private var isPresentingNotifications = false
     @State private var isPresentingSettings = false
 
     private let isPreview: Bool
@@ -104,9 +103,6 @@ struct ParentHistoryView: View {
                     }
                 }
             }
-            .sheet(isPresented: $isPresentingNotifications) {
-                NotificationsView()
-            }
             .sheet(isPresented: $isPresentingSettings) {
                 SettingsView()
             }
@@ -162,11 +158,6 @@ struct ParentHistoryView: View {
             }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { isPresentingNotifications = true } label: {
-                        Image(systemName: "bell")
-                    }
-                    .accessibilityLabel("Notifications")
-
                     Button { isPresentingSettings = true } label: {
                         Image(systemName: "gearshape")
                     }

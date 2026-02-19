@@ -9,7 +9,6 @@ struct ChoresHomeView: View {
     @State private var showDeleteConfirmation = false
     @State private var isPresentingAddChore = false
     @State private var isPresentingSettings = false
-    @State private var isPresentingNotifications = false
 
     var body: some View {
         NavigationStack {
@@ -30,9 +29,6 @@ struct ChoresHomeView: View {
             }
             .sheet(isPresented: $isPresentingAddChore) {
                 AddChoreSheet(viewModel: viewModel)
-            }
-            .sheet(isPresented: $isPresentingNotifications) {
-                NotificationsView()
             }
             .sheet(isPresented: $isPresentingSettings) {
                 SettingsView()
@@ -129,11 +125,6 @@ private extension ChoresHomeView {
         }
 
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Button { isPresentingNotifications = true } label: {
-                Image(systemName: "bell")
-            }
-            .accessibilityLabel("Notifications")
-
             Button { isPresentingSettings = true } label: {
                 Image(systemName: "gearshape")
             }

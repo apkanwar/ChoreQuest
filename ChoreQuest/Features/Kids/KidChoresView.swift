@@ -12,7 +12,6 @@ struct KidChoresView: View {
 
     @State private var uploadingChoreId: UUID?
     @State private var errorMessage: String?
-    @State private var isPresentingNotifications = false
     @State private var isPresentingSettings = false
     @State private var submittedChoreIDs: Set<UUID> = []
     @State private var isRefreshingSubmissions = false
@@ -52,19 +51,11 @@ struct KidChoresView: View {
                 .disabled(isRefreshingWallet)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { isPresentingNotifications = true } label: {
-                    Image(systemName: "bell")
-                }
-                .accessibilityLabel("Notifications")
-
                 Button { isPresentingSettings = true } label: {
                     Image(systemName: "gearshape")
                 }
                 .accessibilityLabel("Settings")
             }
-        }
-        .sheet(isPresented: $isPresentingNotifications) {
-            NotificationsView()
         }
         .sheet(isPresented: $isPresentingSettings) {
             SettingsView()

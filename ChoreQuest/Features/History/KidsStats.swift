@@ -16,7 +16,6 @@ struct KidsStats: View {
     @State private var leaderboardFilter: LeaderboardFilter = .current
     @State private var history: [HistoryEntry] = []
     @State private var isLoading = false
-    @State private var isPresentingNotifications = false
     @State private var isPresentingSettings = false
 
     var body: some View {
@@ -57,21 +56,12 @@ struct KidsStats: View {
                     .accessibilityLabel("Stars \(currentKidStars)")
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { isPresentingNotifications = true } label: {
-                        Image(systemName: "bell")
-                            .imageScale(.large)
-                    }
-                    .accessibilityLabel("Notifications")
-
                     Button { isPresentingSettings = true } label: {
                         Image(systemName: "gearshape")
                             .imageScale(.large)
                     }
                     .accessibilityLabel("Settings")
                 }
-            }
-            .sheet(isPresented: $isPresentingNotifications) {
-                NotificationsView()
             }
             .sheet(isPresented: $isPresentingSettings) {
                 SettingsView()

@@ -6,7 +6,6 @@ struct PlaceholderView: View {
     @State private var isPresentingSettings = false
     @State private var isPresentingHistory = false
     @State private var isPresentingSubmissions = false
-    @State private var isPresentingNotifications = false
     @EnvironmentObject private var session: AppSessionViewModel
     @EnvironmentObject private var family: FamilyViewModel
     @EnvironmentObject private var chores: ChoresViewModel
@@ -19,9 +18,6 @@ struct PlaceholderView: View {
                 .sheet(isPresented: $isPresentingSettings) {
                     SettingsView()
                         .environmentObject(session)
-                }
-                .sheet(isPresented: $isPresentingNotifications) {
-                    NotificationsView()
                 }
                 .sheet(isPresented: $isPresentingHistory) {
                     ParentHistoryView()
@@ -82,12 +78,6 @@ private extension PlaceholderView {
             .accessibilityLabel("Stars \(currentKidStars)")
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Button { isPresentingNotifications = true } label: {
-                Image(systemName: "bell")
-                    .imageScale(.large)
-            }
-            .accessibilityLabel("Notifications")
-
             if isParent {
                 Button { isPresentingHistory = true } label: {
                     Image(systemName: "clock")

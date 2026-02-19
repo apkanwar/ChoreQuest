@@ -13,7 +13,6 @@ struct RewardsHomeView: View {
     @State private var showDeleteConfirmation = false
     @State private var isPresentingAddReward = false
     @State private var isPresentingSettings = false
-    @State private var isPresentingNotifications = false
 
     var body: some View {
         NavigationStack {
@@ -34,9 +33,6 @@ struct RewardsHomeView: View {
             }
             .sheet(isPresented: $isPresentingAddReward) {
                 AddRewardSheet(viewModel: viewModel)
-            }
-            .sheet(isPresented: $isPresentingNotifications) {
-                NotificationsView()
             }
             .sheet(isPresented: $isPresentingSettings) {
                 SettingsView()
@@ -146,11 +142,6 @@ private extension RewardsHomeView {
         }
 
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Button { isPresentingNotifications = true } label: {
-                Image(systemName: "bell")
-            }
-            .accessibilityLabel("Notifications")
-
             Button { isPresentingSettings = true } label: {
                 Image(systemName: "gearshape")
             }

@@ -3,6 +3,9 @@ import Foundation
 protocol FirestoreService {
     func fetchUserProfile(uid: String) async throws -> UserProfile?
     func saveUserProfile(_ profile: UserProfile) async throws
+    func addAPNSToken(_ token: String, forUserId userId: String) async throws
+    func removeAPNSToken(_ token: String, forUserId userId: String) async throws
+    func sendChoreAssignmentNotifications(familyId: String, choreId: UUID, addedKidIds: [String]) async throws
     func createFamily(named name: String, owner profile: UserProfile) async throws -> Family
     func createInvite(familyId: String, role: UserRole, maxUses: Int?) async throws -> FamilyInvite
     func joinFamily(withInviteCode code: String, user profile: UserProfile) async throws -> (family: Family, role: UserRole)
@@ -141,6 +144,40 @@ final class FirebaseFirestoreService: FirestoreService {
 
         let userDocId = currentUid(fallback: profile.id)
         try await db.collection(Collection.users).document(userDocId).setData(data, merge: true)
+    }
+
+    func addAPNSToken(_ token: String, forUserId userId: String) async throws {
+        let updates: [String: Any] = [
+            "apnsTokens": FieldValue.arrayUnion([token]),
+            "apnsToken": token,
+            "updatedAt": FieldValue.serverTimestamp()
+        ]
+        try await db.collection(Collection.users).document(userId).setData(updates, merge: true)
+    }
+
+    func removeAPNSToken(_ token: String, forUserId userId: String) async throws {
+        let updates: [String: Any] = [
+            "apnsTokens": FieldValue.arrayRemove([token]),
+            "apnsToken": FieldValue.delete(),
+            "updatedAt": FieldValue.serverTimestamp()
+        ]
+        try await db.collection(Collection.users).document(userId).setData(updates, merge: true)
+    }
+
+    func sendChoreAssignmentNotifications(familyId: String, choreId: UUID, addedKidIds: [String]) async throws {
+#if canImport(FirebaseFunctions)
+        guard !addedKidIds.isEmpty else { return }
+        let callable = functions.httpsCallable("sendChoreAssignmentNotifications")
+        let payload: [String: Any] = [
+            "familyId": familyId,
+            "choreId": choreId.uuidString,
+            "addedKidIds": addedKidIds
+        ]
+        _ = try await callable.call(payload)
+#else
+        // Firebase Functions not available in this build configuration.
+        return
+#endif
     }
 
     func createFamily(named name: String, owner profile: UserProfile) async throws -> Family {
@@ -1112,6 +1149,8 @@ final class MockFirestoreService: FirestoreService {
     private var storedSubmissionsByFamily: [String: [Submission]] = [:]
     private var storedHistoryByFamily: [String: [HistoryEntry]] = [:]
     private var reversedHistoryEntryIdsByFamily: [String: Set<UUID>] = [:]
+    private var storedAPNSTokensByUser: [String: Set<String>] = [:]
+    private var recordedChoreNotifications: [(familyId: String, choreId: UUID, addedKidIds: [String])] = []
 
     func fetchUserProfile(uid: String) async throws -> UserProfile? {
         storedProfiles[uid]
@@ -1128,6 +1167,22 @@ final class MockFirestoreService: FirestoreService {
             updated.lifetimeStars = nil
         }
         storedProfiles[profile.id] = updated
+    }
+
+    func addAPNSToken(_ token: String, forUserId userId: String) async throws {
+        var set = storedAPNSTokensByUser[userId] ?? []
+        set.insert(token)
+        storedAPNSTokensByUser[userId] = set
+    }
+
+    func removeAPNSToken(_ token: String, forUserId userId: String) async throws {
+        var set = storedAPNSTokensByUser[userId] ?? []
+        set.remove(token)
+        storedAPNSTokensByUser[userId] = set
+    }
+
+    func sendChoreAssignmentNotifications(familyId: String, choreId: UUID, addedKidIds: [String]) async throws {
+        recordedChoreNotifications.append((familyId, choreId, addedKidIds))
     }
 
     func createFamily(named name: String, owner profile: UserProfile) async throws -> Family {

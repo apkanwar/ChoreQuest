@@ -1,0 +1,81 @@
+import Foundation
+#if canImport(UIKit)
+import UIKit
+import UserNotifications
+#endif
+
+final class PushNotificationService: NSObject {
+    static let shared = PushNotificationService()
+
+    private let authService: AuthService
+    private let firestoreService: FirestoreService
+    private let userDefaults: UserDefaults
+    private let tokenDefaultsKey = "PushNotificationService.apnsToken"
+
+    init(
+        authService: AuthService = AuthServiceFactory.make(),
+        firestoreService: FirestoreService = FirestoreServiceFactory.make(),
+        userDefaults: UserDefaults = .standard
+    ) {
+        self.authService = authService
+        self.firestoreService = firestoreService
+        self.userDefaults = userDefaults
+    }
+
+    /// Ask for permission and register with APNs. Safe to call repeatedly.
+    func requestPermissionAndRegister() {
+        #if canImport(UIKit)
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] granted, error in
+            if let error {
+                NSLog("Push permission error: \(error.localizedDescription)")
+                return
+            }
+            guard granted else { return }
+            DispatchQueue.main.async {
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+            // Ensure delegate is set for foreground presentation.
+            UNUserNotificationCenter.current().delegate = UIApplication.shared.delegate as? UNUserNotificationCenterDelegate
+            // If we already have a token cached, try saving it again to associate with the current user.
+            if let token = self?.lastSavedToken {
+                Task { await self?.saveDeviceToken(token) }
+            }
+        }
+        #endif
+    }
+
+    func handleDeviceToken(_ deviceToken: Data) {
+        let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        Task { await saveDeviceToken(token) }
+    }
+
+    @discardableResult
+    func saveDeviceToken(_ token: String) async -> Bool {
+        guard let userId = authService.currentUser?.id else { return false }
+        if token == lastSavedToken { return true }
+        do {
+            try await firestoreService.addAPNSToken(token, forUserId: userId)
+            userDefaults.set(token, forKey: tokenDefaultsKey)
+            return true
+        } catch {
+            NSLog("Failed to save APNs token: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    func removeCurrentToken(forUserId explicitUserId: String? = nil) async {
+        guard let token = lastSavedToken else { return }
+        let userId = explicitUserId ?? authService.currentUser?.id
+        guard let userId else { return }
+        do {
+            try await firestoreService.removeAPNSToken(token, forUserId: userId)
+            userDefaults.removeObject(forKey: tokenDefaultsKey)
+        } catch {
+            NSLog("Failed to remove APNs token: \(error.localizedDescription)")
+        }
+    }
+
+    private var lastSavedToken: String? {
+        userDefaults.string(forKey: tokenDefaultsKey)
+    }
+}

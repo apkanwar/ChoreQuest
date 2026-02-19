@@ -7,7 +7,7 @@ struct AuthenticationView: View {
         VStack(spacing: 32) {
             Spacer()
             VStack(spacing: 12) {
-                Text("Welcome to ChoreQuest")
+                Text("Welcome to QuestNest")
                     .font(.largeTitle.bold())
                     .multilineTextAlignment(.center)
                 Text("Sign in to manage chores and rewards with your family.")

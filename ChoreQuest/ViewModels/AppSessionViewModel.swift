@@ -31,15 +31,18 @@ final class AppSessionViewModel: ObservableObject {
     private let familyViewModel: FamilyViewModel
     private let choresViewModel: ChoresViewModel
     private let rewardsViewModel: RewardsViewModel
+    private let pushService: PushNotificationService
 
     private var cancellables = Set<AnyCancellable>()
     private var isSyncSuspended = false
     private var isProcessingOverdue = false
+    private var lastChoreAssignments: [UUID: Set<String>] = [:]
 
     convenience init(
         familyViewModel: FamilyViewModel,
         choresViewModel: ChoresViewModel,
-        rewardsViewModel: RewardsViewModel
+        rewardsViewModel: RewardsViewModel,
+        pushService: PushNotificationService = .shared
     ) {
         self.init(
             authService: AuthServiceFactory.make(),
@@ -47,7 +50,8 @@ final class AppSessionViewModel: ObservableObject {
             storageService: StorageServiceFactory.make(),
             familyViewModel: familyViewModel,
             choresViewModel: choresViewModel,
-            rewardsViewModel: rewardsViewModel
+            rewardsViewModel: rewardsViewModel,
+            pushService: pushService
         )
     }
 
@@ -57,7 +61,8 @@ final class AppSessionViewModel: ObservableObject {
         storageService: StorageService,
         familyViewModel: FamilyViewModel,
         choresViewModel: ChoresViewModel,
-        rewardsViewModel: RewardsViewModel
+        rewardsViewModel: RewardsViewModel,
+        pushService: PushNotificationService = .shared
     ) {
         self.authService = authService
         self.firestoreService = firestoreService
@@ -65,6 +70,7 @@ final class AppSessionViewModel: ObservableObject {
         self.familyViewModel = familyViewModel
         self.choresViewModel = choresViewModel
         self.rewardsViewModel = rewardsViewModel
+        self.pushService = pushService
         Task { await bootstrap() }
         setUpSync()
     }
@@ -163,6 +169,7 @@ final class AppSessionViewModel: ObservableObject {
                 self.profile = updatedProfile
                 await loadFamilyData(familyId: family.id)
                 state = .parent(updatedProfile)
+                registerPushNotificationsIfNeeded()
             } catch {
                 handle(error)
             }
@@ -198,6 +205,7 @@ final class AppSessionViewModel: ObservableObject {
                 case .kid:
                     state = .kid(updatedProfile)
                 }
+                registerPushNotificationsIfNeeded()
             } catch {
                 handle(error)
             }
@@ -218,6 +226,8 @@ final class AppSessionViewModel: ObservableObject {
     }
 
     func signOut() {
+        let userId = authService.currentUser?.id
+        Task { await pushService.removeCurrentToken(forUserId: userId) }
         do {
             try authService.signOut()
             clearFamilyData()
@@ -234,6 +244,7 @@ final class AppSessionViewModel: ObservableObject {
         Task {
             await setProcessing(true)
             do {
+                await pushService.removeCurrentToken(forUserId: profile.id)
                 await deleteStoredSubmissionAssets(for: profile)
                 try await firestoreService.deleteAccountData(user: profile)
 
@@ -566,7 +577,20 @@ private extension AppSessionViewModel {
                 guard !self.isSyncSuspended else { return }
                 guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else { return }
                 Task { [chores] in
-                    do { try await self.firestoreService.saveChores(chores, familyId: familyId) } catch { self.handle(error) }
+                    let addedAssignments = self.addedAssignments(from: chores)
+                    do {
+                        try await self.firestoreService.saveChores(chores, familyId: familyId)
+                        for event in addedAssignments where !event.addedKidIds.isEmpty {
+                            try? await self.firestoreService.sendChoreAssignmentNotifications(
+                                familyId: familyId,
+                                choreId: event.choreId,
+                                addedKidIds: Array(event.addedKidIds)
+                            )
+                        }
+                        self.updateAssignmentSnapshot(with: chores)
+                    } catch {
+                        self.handle(error)
+                    }
                 }
             }
             .store(in: &cancellables)
@@ -693,6 +717,12 @@ private extension AppSessionViewModel {
                     case .none:
                         state = .choosingRole(existingProfile)
                     }
+                    switch state {
+                    case .parent(_), .kid(_):
+                        registerPushNotificationsIfNeeded()
+                    default:
+                        break
+                    }
                 } else {
                     clearFamilyData()
                     state = .choosingRole(existingProfile)
@@ -716,6 +746,9 @@ private extension AppSessionViewModel {
                 self.familyViewModel.replaceParents(snapshot.parents)
                 self.choresViewModel.replace(chores: snapshot.chores)
                 self.choresViewModel.replaceAvailableKids(with: snapshot.kids)
+                self.lastChoreAssignments = Dictionary(
+                    uniqueKeysWithValues: snapshot.chores.map { ($0.id, Set($0.assignedTo)) }
+                )
                 self.rewardsViewModel.replace(rewards: snapshot.rewards)
                 if var profile = self.profile, profile.role == .kid,
                    let kid = snapshot.kids.first(where: { $0.id == profile.id }) {
@@ -749,6 +782,7 @@ private extension AppSessionViewModel {
         choresViewModel.replace(chores: [])
         choresViewModel.replaceAvailableKids(with: [])
         rewardsViewModel.replace(rewards: [])
+        lastChoreAssignments = [:]
     }
 
     func resetSessionForDeletedAccount() {
@@ -850,6 +884,29 @@ private extension AppSessionViewModel {
         } while calendar.startOfDay(for: candidate) <= today
 
         return candidate
+    }
+
+    private func registerPushNotificationsIfNeeded() {
+        #if canImport(UIKit)
+        pushService.requestPermissionAndRegister()
+        #endif
+    }
+
+    private func addedAssignments(from chores: [Chore]) -> [(choreId: UUID, addedKidIds: Set<String>)] {
+        var results: [(UUID, Set<String>)] = []
+        for chore in chores {
+            let prev = lastChoreAssignments[chore.id] ?? Set<String>()
+            let current = Set(chore.assignedTo)
+            let added = current.subtracting(prev)
+            if !added.isEmpty {
+                results.append((chore.id, added))
+            }
+        }
+        return results
+    }
+
+    private func updateAssignmentSnapshot(with chores: [Chore]) {
+        lastChoreAssignments = Dictionary(uniqueKeysWithValues: chores.map { ($0.id, Set($0.assignedTo)) })
     }
 
     func processOverdueChores() async {
@@ -975,7 +1032,8 @@ extension AppSessionViewModel {
             storageService: MockStorageService(),
             familyViewModel: familyVM,
             choresViewModel: choresVM,
-            rewardsViewModel: rewardsVM
+            rewardsViewModel: rewardsVM,
+            pushService: PushNotificationService(authService: auth, firestoreService: MockFirestoreService.shared)
         )
         let family = Family(id: "fam-preview", name: familyName, ownerId: user.id, inviteCode: "PREVIEW", createdAt: Date())
         let profile = UserProfile(id: user.id, displayName: user.displayName ?? "Parent", role: .parent, familyId: family.id, createdAt: Date())
@@ -1000,7 +1058,8 @@ extension AppSessionViewModel {
             storageService: MockStorageService(),
             familyViewModel: familyVM,
             choresViewModel: choresVM,
-            rewardsViewModel: rewardsVM
+            rewardsViewModel: rewardsVM,
+            pushService: PushNotificationService(authService: auth, firestoreService: MockFirestoreService.shared)
         )
         // For kid preview, reuse the same family id to mirror a shared family.
         let family = Family(id: "fam-preview", name: familyName, ownerId: "parent-preview", inviteCode: "PREVIEW", createdAt: Date())

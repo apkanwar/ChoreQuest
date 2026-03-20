@@ -4,10 +4,12 @@ struct GiftCardFulfillmentSheet: View {
     let submission: Submission
     let onApprove: (GiftCardFulfillment) async -> Bool
 
+    @EnvironmentObject private var session: AppSessionViewModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var draft = GiftCardFulfillment()
     @State private var isSubmitting = false
+    @State private var errorMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -30,6 +32,11 @@ struct GiftCardFulfillmentSheet: View {
                     }
                     .disabled(isSubmitting || !canApprove)
                 }
+            }
+            .alert("Error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(errorMessage ?? "Unknown error")
             }
         }
     }
@@ -91,6 +98,9 @@ private extension GiftCardFulfillmentSheet {
             isSubmitting = false
             if success {
                 dismiss()
+            } else if let sessionErrorMessage = session.errorMessage {
+                errorMessage = sessionErrorMessage
+                session.errorMessage = nil
             }
         }
     }

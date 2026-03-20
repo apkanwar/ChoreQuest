@@ -21,7 +21,6 @@ struct AppRootView: View {
             }
         }
         .animation(.easeInOut, value: session.state)
-        .disabled(session.isProcessing)
         .overlay {
             if session.isProcessing {
                 ZStack {

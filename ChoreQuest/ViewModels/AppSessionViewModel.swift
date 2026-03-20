@@ -4,6 +4,9 @@ import SwiftUI
 #if canImport(UIKit)
 import UIKit
 #endif
+#if canImport(StripePaymentSheet)
+import StripePaymentSheet
+#endif
 
 @MainActor
 final class AppSessionViewModel: ObservableObject {
@@ -20,6 +23,9 @@ final class AppSessionViewModel: ObservableObject {
     @Published private(set) var isProcessing = false
     @Published private(set) var profile: UserProfile?
     @Published private(set) var currentFamily: Family?
+    @Published private(set) var familyWallet: FamilyWallet = .empty
+    @Published private(set) var walletLedger: [WalletLedgerEntry] = []
+    @Published private(set) var giftCardVaultItems: [GiftCardVaultItem] = []
     @Published var errorMessage: String?
     @Published var infoMessage: String?
     @Published var deepLink: DeepLink?
@@ -36,6 +42,7 @@ final class AppSessionViewModel: ObservableObject {
     private var isSyncSuspended = false
     private var isProcessingOverdue = false
     private var lastChoreAssignments: [UUID: Set<String>] = [:]
+    private var cachedGiftCardCatalogByCurrency: [String: [GiftCardCatalogItem]] = [:]
 
     convenience init(
         familyViewModel: FamilyViewModel,
@@ -229,6 +236,7 @@ final class AppSessionViewModel: ObservableObject {
         Task { await pushService.removeCurrentToken(forUserId: userId) }
         do {
             try authService.signOut()
+            resetStripeCustomerCache()
             clearFamilyData()
             profile = nil
             currentFamily = nil
@@ -420,6 +428,8 @@ final class AppSessionViewModel: ObservableObject {
                 kidUid: kidId,
                 rewardId: reward.id,
                 rewardName: reward.name,
+                rewardKind: reward.kind,
+                giftCardConfig: reward.giftCardConfig,
                 rewardCost: reward.cost
             )
 
@@ -502,27 +512,166 @@ final class AppSessionViewModel: ObservableObject {
         do { return try await firestoreService.fetchSubmissions(familyId: familyId) } catch { handle(error); return [] }
     }
 
-    func approveSubmission(_ sub: Submission) async {
-        guard let familyId = self.profile?.familyId else { return }
-        await setProcessing(true)
+    func fetchGiftCardCatalog() async -> [GiftCardCatalogItem] {
+        guard let walletCurrencyCode = GiftCardCatalog.supportedCurrencyCode(from: familyWallet.currencyCode) else {
+            return []
+        }
+        if let cachedItems = cachedGiftCardCatalogByCurrency[walletCurrencyCode], !cachedItems.isEmpty {
+            return cachedItems
+        }
         do {
-            try await firestoreService.updateSubmissionStatus(familyId: familyId, submissionId: sub.id, status: .approved, rejectionReason: nil)
+            let fetchedItems = try await firestoreService.fetchGiftCardCatalog()
+            let matchingItems = fetchedItems.filter {
+                GiftCardCatalog.supportedCurrencyCode(from: $0.currencyCode) == walletCurrencyCode
+            }
+            let resolvedItems = matchingItems.isEmpty ? GiftCardCatalog.fallbackItems(for: walletCurrencyCode) : matchingItems
+            if !resolvedItems.isEmpty {
+                cachedGiftCardCatalogByCurrency[walletCurrencyCode] = resolvedItems
+            }
+            return resolvedItems
+        } catch {
+            let fallbackItems = GiftCardCatalog.fallbackItems(for: walletCurrencyCode)
+            if !fallbackItems.isEmpty {
+                cachedGiftCardCatalogByCurrency[walletCurrencyCode] = fallbackItems
+            }
+            return fallbackItems
+        }
+    }
+
+    func approveSubmission(_ sub: Submission, giftCardFulfillment: GiftCardFulfillment? = nil) async -> Bool {
+        guard let familyId = self.profile?.familyId else { return false }
+        await setProcessing(true)
+        var success = false
+        do {
+            try await firestoreService.updateSubmissionStatus(
+                familyId: familyId,
+                submissionId: sub.id,
+                status: .approved,
+                rejectionReason: nil,
+                giftCardFulfillment: giftCardFulfillment
+            )
             handleApprovedChoreSubmission(sub)
+            await loadFamilyData(familyId: familyId)
+            success = true
         } catch {
             handle(error)
         }
         await setProcessing(false)
+        return success
     }
 
     func rejectSubmission(_ sub: Submission, reason: String? = "Not sufficient evidence") async {
         guard let familyId = self.profile?.familyId else { return }
         await setProcessing(true)
         do {
-            try await firestoreService.updateSubmissionStatus(familyId: familyId, submissionId: sub.id, status: .rejected, rejectionReason: reason)
+            try await firestoreService.updateSubmissionStatus(
+                familyId: familyId,
+                submissionId: sub.id,
+                status: .rejected,
+                rejectionReason: reason,
+                giftCardFulfillment: nil
+            )
+            await loadFamilyData(familyId: familyId)
         } catch {
             handle(error)
         }
         await setProcessing(false)
+    }
+
+    func adjustFamilyWallet(amountMinor: Int, note: String?) async -> Bool {
+        guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else { return false }
+        guard amountMinor != 0 else { return false }
+        await setProcessing(true)
+        var success = false
+        do {
+            let wallet = try await firestoreService.adjustFamilyWallet(familyId: familyId, amountMinor: amountMinor, note: note)
+            await loadFamilyData(familyId: familyId)
+            success = true
+            await MainActor.run {
+                let amountText = CurrencyFormatter.string(fromMinor: amountMinor, currencyCode: wallet.currencyCode)
+                self.infoMessage = amountMinor > 0 ? "Added \(amountText) to the family wallet" : "Adjusted wallet by \(amountText)"
+            }
+        } catch {
+            handle(error)
+        }
+        await setProcessing(false)
+        return success
+    }
+
+    func createWalletPaymentMethodsSession() async throws -> WalletPaymentMethodsSession {
+        guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else {
+            throw NSError(domain: "AppSessionViewModel", code: 403, userInfo: [NSLocalizedDescriptionKey: "Only parents can manage wallet payment methods."])
+        }
+        return try await firestoreService.createWalletPaymentMethodsSession(
+            familyId: familyId,
+            parentUid: profile.id
+        )
+    }
+
+    func createWalletPaymentMethodSetupIntent() async throws -> WalletPaymentMethodSetupIntentSession {
+        guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else {
+            throw NSError(domain: "AppSessionViewModel", code: 403, userInfo: [NSLocalizedDescriptionKey: "Only parents can add payment methods."])
+        }
+        return try await firestoreService.createWalletPaymentMethodSetupIntent(
+            familyId: familyId,
+            parentUid: profile.id
+        )
+    }
+
+    func createWalletTopUpCheckoutSession(amountMinor: Int) async throws -> WalletTopUpCheckoutSession {
+        guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else {
+            throw NSError(domain: "AppSessionViewModel", code: 403, userInfo: [NSLocalizedDescriptionKey: "Only parents can fund the family wallet."])
+        }
+        return try await firestoreService.createWalletTopUpCheckoutSession(
+            familyId: familyId,
+            parentUid: profile.id,
+            amountMinor: amountMinor
+        )
+    }
+
+    func awaitWalletTopUpCompletion(topUpId: String) async -> WalletTopUpRecord? {
+        guard let familyId = self.profile?.familyId else { return nil }
+
+        for attempt in 0..<12 {
+            do {
+                if let record = try await firestoreService.fetchWalletTopUpRecord(familyId: familyId, topUpId: topUpId) {
+                    if record.status == .succeeded {
+                        await loadFamilyData(familyId: familyId)
+                        let amountText = CurrencyFormatter.string(
+                            fromMinor: record.amountMinor,
+                            currencyCode: record.currencyCode
+                        )
+                        await MainActor.run {
+                            self.infoMessage = "Added \(amountText) to the family wallet"
+                        }
+                        return record
+                    }
+
+                    if record.status.isTerminal {
+                        await MainActor.run {
+                            self.errorMessage = record.failureMessage ?? "Wallet top-up did not complete."
+                        }
+                        return record
+                    }
+                }
+            } catch {
+                if attempt == 11 {
+                    await MainActor.run {
+                        self.infoMessage = "Payment submitted. Wallet activity may update in a few seconds."
+                    }
+                    return nil
+                }
+            }
+
+            if attempt < 11 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+
+        await MainActor.run {
+            self.infoMessage = "Payment submitted. Wallet activity may update in a few seconds."
+        }
+        return nil
     }
     
     func cancelPendingReward(_ submission: Submission) async {
@@ -737,7 +886,24 @@ private extension AppSessionViewModel {
     func loadFamilyData(familyId: String) async {
         self.isSyncSuspended = true
         do {
+            let currentProfile = self.profile
             let snapshot = try await firestoreService.fetchFamilySnapshot(familyId: familyId)
+            let walletSnapshot: FamilyWalletSnapshot
+            if currentProfile?.role == .parent {
+                walletSnapshot = try await firestoreService.fetchFamilyWalletSnapshot(familyId: familyId)
+            } else {
+                walletSnapshot = FamilyWalletSnapshot()
+            }
+            let giftCards: [GiftCardVaultItem]
+            if let currentProfile, let role = currentProfile.role {
+                giftCards = try await firestoreService.fetchGiftCardVaultItems(
+                    familyId: familyId,
+                    userId: currentProfile.id,
+                    role: role
+                )
+            } else {
+                giftCards = []
+            }
             await MainActor.run {
                 self.currentFamily = snapshot.family
                 self.familyViewModel.replaceKids(snapshot.kids)
@@ -748,7 +914,10 @@ private extension AppSessionViewModel {
                     uniqueKeysWithValues: snapshot.chores.map { ($0.id, Set($0.assignedTo)) }
                 )
                 self.rewardsViewModel.replace(rewards: snapshot.rewards)
-                if var profile = self.profile, profile.role == .kid,
+                self.familyWallet = walletSnapshot.wallet
+                self.walletLedger = walletSnapshot.ledger
+                self.giftCardVaultItems = giftCards
+                if let profile = self.profile, profile.role == .kid,
                    let kid = snapshot.kids.first(where: { $0.id == profile.id }) {
                     var updated = profile
                     updated.displayName = kid.name
@@ -780,10 +949,15 @@ private extension AppSessionViewModel {
         choresViewModel.replace(chores: [])
         choresViewModel.replaceAvailableKids(with: [])
         rewardsViewModel.replace(rewards: [])
+        familyWallet = .empty
+        walletLedger = []
+        giftCardVaultItems = []
         lastChoreAssignments = [:]
+        cachedGiftCardCatalogByCurrency = [:]
     }
 
     func resetSessionForDeletedAccount() {
+        resetStripeCustomerCache()
         clearFamilyData()
         profile = nil
         currentFamily = nil
@@ -811,7 +985,7 @@ private extension AppSessionViewModel {
         errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 
-    internal func clearError() {
+    func clearError() {
         errorMessage = nil
     }
 
@@ -985,6 +1159,9 @@ private extension AppSessionViewModel {
         }
     }
 
+}
+
+extension AppSessionViewModel {
     static func presentingController() -> UIViewController? {
         #if canImport(UIKit)
         return UIApplication.shared.connectedScenes
@@ -995,6 +1172,12 @@ private extension AppSessionViewModel {
         #else
         return nil
         #endif
+    }
+
+    func resetStripeCustomerCache() {
+#if canImport(StripePaymentSheet)
+        PaymentSheet.resetCustomer()
+#endif
     }
 }
 

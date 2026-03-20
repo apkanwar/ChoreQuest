@@ -32,6 +32,12 @@ struct EditChoreSheet: View {
                     draft.dueDate = minDueDate
                 }
             }
+            .onChange(of: draft.rewardStars) {
+                draft.rewardStars = min(max(draft.rewardStars, 0), 500)
+            }
+            .onChange(of: draft.punishmentStars) {
+                draft.punishmentStars = min(max(draft.punishmentStars, 0), 500)
+            }
         }
     }
 }
@@ -134,15 +140,27 @@ private extension EditChoreSheet {
 
     var rewardSection: some View {
         Section("Rewards & Consequences") {
-            Stepper(value: $draft.rewardStars, in: 0...500) {
-                LabeledContent("Reward") {
-                    Text("+\(draft.rewardStars) stars")
+            LabeledContent("Reward") {
+                HStack(spacing: 8) {
+                    TextField("0", value: $draft.rewardStars, format: .number)
+                        .multilineTextAlignment(.trailing)
+#if os(iOS)
+                        .keyboardType(.numberPad)
+#endif
+                        .frame(width: 64)
+                    Text("stars")
                         .foregroundStyle(.secondary)
                 }
             }
-            Stepper(value: $draft.punishmentStars, in: 0...500) {
-                LabeledContent("Punishment") {
-                    Text("-\(draft.punishmentStars) stars")
+            LabeledContent("Punishment") {
+                HStack(spacing: 8) {
+                    TextField("0", value: $draft.punishmentStars, format: .number)
+                        .multilineTextAlignment(.trailing)
+#if os(iOS)
+                        .keyboardType(.numberPad)
+#endif
+                        .frame(width: 64)
+                    Text("stars")
                         .foregroundStyle(.secondary)
                 }
             }

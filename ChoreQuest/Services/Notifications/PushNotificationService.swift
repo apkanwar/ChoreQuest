@@ -11,6 +11,7 @@ final class PushNotificationService: NSObject {
     private let firestoreService: FirestoreService
     private let userDefaults: UserDefaults
     private let tokenDefaultsKey = "PushNotificationService.apnsToken"
+    private let syncedUserDefaultsKey = "PushNotificationService.syncedUserId"
 
     init(
         authService: AuthService = AuthServiceFactory.make(),
@@ -37,7 +38,7 @@ final class PushNotificationService: NSObject {
             // Ensure delegate is set for foreground presentation.
             UNUserNotificationCenter.current().delegate = UIApplication.shared.delegate as? UNUserNotificationCenterDelegate
             // If we already have a token cached, try saving it again to associate with the current user.
-            if let token = self?.lastSavedToken {
+            if let token = self?.cachedToken {
                 Task { await self?.saveDeviceToken(token) }
             }
         }
@@ -46,16 +47,21 @@ final class PushNotificationService: NSObject {
 
     func handleDeviceToken(_ deviceToken: Data) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        userDefaults.set(token, forKey: tokenDefaultsKey)
         Task { await saveDeviceToken(token) }
     }
 
     @discardableResult
     func saveDeviceToken(_ token: String) async -> Bool {
-        guard let userId = authService.currentUser?.id else { return false }
-        if token == lastSavedToken { return true }
+        guard let userId = authService.currentUser?.id else {
+            userDefaults.set(token, forKey: tokenDefaultsKey)
+            return false
+        }
+        if token == cachedToken, lastSyncedUserId == userId { return true }
         do {
             try await firestoreService.addAPNSToken(token, forUserId: userId)
             userDefaults.set(token, forKey: tokenDefaultsKey)
+            userDefaults.set(userId, forKey: syncedUserDefaultsKey)
             return true
         } catch {
             NSLog("Failed to save APNs token: \(error.localizedDescription)")
@@ -64,18 +70,24 @@ final class PushNotificationService: NSObject {
     }
 
     func removeCurrentToken(forUserId explicitUserId: String? = nil) async {
-        guard let token = lastSavedToken else { return }
+        guard let token = cachedToken else { return }
         let userId = explicitUserId ?? authService.currentUser?.id
         guard let userId else { return }
         do {
             try await firestoreService.removeAPNSToken(token, forUserId: userId)
-            userDefaults.removeObject(forKey: tokenDefaultsKey)
+            if lastSyncedUserId == userId {
+                userDefaults.removeObject(forKey: syncedUserDefaultsKey)
+            }
         } catch {
             NSLog("Failed to remove APNs token: \(error.localizedDescription)")
         }
     }
 
-    private var lastSavedToken: String? {
+    private var cachedToken: String? {
         userDefaults.string(forKey: tokenDefaultsKey)
+    }
+
+    private var lastSyncedUserId: String? {
+        userDefaults.string(forKey: syncedUserDefaultsKey)
     }
 }

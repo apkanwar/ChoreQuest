@@ -11,8 +11,9 @@ struct RewardsHomeView: View {
     @State private var isSelectingForDeletion = false
     @State private var selectedRewardIDs = Set<UUID>()
     @State private var showDeleteConfirmation = false
-    @State private var isPresentingAddReward = false
+    @State private var presentedAddRewardKind: RewardKind?
     @State private var isPresentingSettings = false
+    @State private var isPresentingWallet = false
 
     var body: some View {
         NavigationStack {
@@ -29,10 +30,13 @@ struct RewardsHomeView: View {
                 addRewardHeaderOverlay
             }
             .sheet(item: $selectedReward) { reward in
-                EditRewardSheet(reward: reward, viewModel: viewModel)
+                EditRewardSheet(reward: reward, viewModel:   viewModel)
             }
-            .sheet(isPresented: $isPresentingAddReward) {
-                AddRewardSheet(viewModel: viewModel)
+            .sheet(item: $presentedAddRewardKind) { kind in
+                AddRewardSheet(viewModel: viewModel, initialKind: kind)
+            }
+            .sheet(isPresented: $isPresentingWallet) {
+                ParentWalletView(showsDismissButton: true)
             }
             .sheet(isPresented: $isPresentingSettings) {
                 SettingsView()
@@ -65,7 +69,19 @@ private extension RewardsHomeView {
     var addRewardHeaderOverlay: some View {
         HStack {
             Spacer()
-            Button { isPresentingAddReward = true } label: {
+            Menu {
+                Button {
+                    presentAddRewardSheet(for: .standard)
+                } label: {
+                    Label("Standard Reward", systemImage: "sparkles")
+                }
+
+                Button {
+                    presentAddRewardSheet(for: .giftCard)
+                } label: {
+                    Label("Gift Card", systemImage: "creditcard")
+                }
+            } label: {
                 let base = Image(systemName: "plus")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.black)
@@ -142,6 +158,11 @@ private extension RewardsHomeView {
         }
 
         ToolbarItemGroup(placement: .topBarTrailing) {
+            Button { isPresentingWallet = true } label: {
+                Image(systemName: "creditcard")
+            }
+            .accessibilityLabel("Wallet")
+
             Button { isPresentingSettings = true } label: {
                 Image(systemName: "gearshape")
             }
@@ -180,6 +201,10 @@ private extension RewardsHomeView {
             viewModel.remove(reward)
         }
         exitSelectionMode()
+    }
+
+    func presentAddRewardSheet(for kind: RewardKind) {
+        presentedAddRewardKind = kind
     }
 }
 

@@ -7,6 +7,7 @@ struct ParentSubmissionsReviewView: View {
 
     @State private var submissions: [Submission] = []
     @State private var isLoading = false
+    @State private var submissionPendingGiftCardApproval: Submission?
     
     private static let dateFormatter: DateFormatter = {
         let df = DateFormatter()
@@ -37,6 +38,20 @@ struct ParentSubmissionsReviewView: View {
                                     if sub.type == .chore {
                                         Image(systemName: "photo")
                                             .foregroundStyle(.secondary)
+                                    } else if let url = rewardImageURL(for: sub) {
+                                        AsyncImage(url: url) { phase in
+                                            switch phase {
+                                            case .success(let image):
+                                                image
+                                                    .resizable()
+                                                    .scaledToFill()
+                                            default:
+                                                Text(resolvedRewardIcon(for: sub))
+                                                    .font(.title2)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     } else {
                                         Text(resolvedRewardIcon(for: sub))
                                             .font(.title2)
@@ -108,6 +123,25 @@ struct ParentSubmissionsReviewView: View {
             .navigationTitle("Submissions")
             .task { await reload() }
             .refreshable { await reload() }
+            .sheet(item: $submissionPendingGiftCardApproval) { submission in
+                if submission.giftCardConfig?.isProviderBacked == true {
+                    GiftCardApprovalSheet(submission: submission) {
+                        let success = await session.approveSubmission(submission)
+                        if success {
+                            await reload()
+                        }
+                        return success
+                    }
+                } else {
+                    GiftCardFulfillmentSheet(submission: submission) { fulfillment in
+                        let success = await session.approveSubmission(submission, giftCardFulfillment: fulfillment)
+                        if success {
+                            await reload()
+                        }
+                        return success
+                    }
+                }
+            }
             .alert("Error", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -125,6 +159,26 @@ private extension ParentSubmissionsReviewView {
     func reviewerName(for reviewerUid: String?) -> String? {
         guard let reviewerUid else { return nil }
         return familyVM.parents.first(where: { $0.id == reviewerUid })?.name
+    }
+
+    func rewardImageURL(for submission: Submission) -> URL? {
+        if let imageURL = submission.giftCardConfig?.brandImageURL,
+           let url = URL(string: imageURL) {
+            return url
+        }
+        if let rewardId = submission.rewardId,
+           let reward = rewardsVM.rewards.first(where: { $0.id == rewardId }),
+           let imageURL = reward.giftCardBrandImageURL,
+           let url = URL(string: imageURL) {
+            return url
+        }
+        if let rewardName = submission.rewardName,
+           let reward = rewardsVM.rewards.first(where: { $0.name == rewardName }),
+           let imageURL = reward.giftCardBrandImageURL,
+           let url = URL(string: imageURL) {
+            return url
+        }
+        return nil
     }
 
     func rewardIcon(for submission: Submission) -> String? {
@@ -169,9 +223,15 @@ private extension ParentSubmissionsReviewView {
     }
 
     func approve(_ sub: Submission) {
+        if sub.isGiftCardReward {
+            submissionPendingGiftCardApproval = sub
+            return
+        }
         Task {
-            await session.approveSubmission(sub)
-            await reload()
+            let success = await session.approveSubmission(sub)
+            if success {
+                await reload()
+            }
         }
     }
 

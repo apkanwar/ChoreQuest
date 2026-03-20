@@ -40,6 +40,7 @@ struct ParentHistoryView: View {
     @State private var showToast = false
     @State private var toastMessage = ""
     @State private var isPresentingSettings = false
+    @State private var submissionPendingGiftCardApproval: Submission?
 
     private let isPreview: Bool
     private let allKidsOption = "all"
@@ -105,6 +106,25 @@ struct ParentHistoryView: View {
             }
             .sheet(isPresented: $isPresentingSettings) {
                 SettingsView()
+            }
+            .sheet(item: $submissionPendingGiftCardApproval) { submission in
+                if submission.giftCardConfig?.isProviderBacked == true {
+                    GiftCardApprovalSheet(submission: submission) {
+                        let success = await session.approveSubmission(submission)
+                        if success {
+                            await reloadAll()
+                        }
+                        return success
+                    }
+                } else {
+                    GiftCardFulfillmentSheet(submission: submission) { fulfillment in
+                        let success = await session.approveSubmission(submission, giftCardFulfillment: fulfillment)
+                        if success {
+                            await reloadAll()
+                        }
+                        return success
+                    }
+                }
             }
             .alert("Reverse entry?", isPresented: $showReversalAlert) {
                 Button("No", role: .cancel) { entryPendingReversal = nil }
@@ -191,6 +211,7 @@ private extension ParentHistoryView {
                             sub: sub,
                             kidName: kidName(for: sub.kidUid),
                             reviewerName: reviewerName(for: sub.reviewerUid),
+                            rewardImageURL: rewardImageURL(for: sub),
                             rewardIcon: resolvedRewardIcon(for: sub),
                             onApprove: { approve(sub) },
                             onReject: { reject(sub) },
@@ -229,6 +250,8 @@ private extension ParentHistoryView {
                                 entry: entry,
                                 kidName: kidName(for: entry.kidId),
                                 decidedByName: reviewerName(for: entry.decidedByUid),
+                                entryImageURL: rewardImageURL(for: entry),
+                                giftCardValueText: rewardGiftCardValue(for: entry),
                                 onTapPhoto: {
                                     if let urlString = entry.photoURL, let url = URL(string: urlString) {
                                         selectedPhotoURL = url
@@ -300,10 +323,18 @@ private extension ParentHistoryView {
 
         switch entry.type {
         case .choreCompleted, .choreMissed:
+            if let choreId = entry.choreId,
+               let match = choresVM.chores.first(where: { $0.id == choreId }) {
+                return sanitizedIcon(match.icon)
+            }
             if let match = choresVM.chores.first(where: { $0.name == entry.title }) {
                 return sanitizedIcon(match.icon)
             }
         case .rewardRedeemed:
+            if let rewardId = entry.rewardId,
+               let match = rewardsVM.rewards.first(where: { $0.id == rewardId }) {
+                return sanitizedIcon(match.icon)
+            }
             if let match = rewardsVM.rewards.first(where: { $0.name == entry.title }) {
                 return sanitizedIcon(match.icon)
             }
@@ -311,6 +342,52 @@ private extension ParentHistoryView {
             return nil
         }
         return nil
+    }
+
+    func rewardImageURL(for entry: HistoryEntry) -> URL? {
+        if let item = matchingGiftCard(for: entry),
+           let imageURL = item.brandImageURL,
+           let url = URL(string: imageURL) {
+            return url
+        }
+        if let rewardId = entry.rewardId,
+           let reward = rewardsVM.rewards.first(where: { $0.id == rewardId }),
+           let imageURL = reward.giftCardBrandImageURL,
+           let url = URL(string: imageURL) {
+            return url
+        }
+        if let reward = rewardsVM.rewards.first(where: { $0.name == entry.title }),
+           let imageURL = reward.giftCardBrandImageURL,
+           let url = URL(string: imageURL) {
+            return url
+        }
+        return nil
+    }
+
+    func rewardGiftCardValue(for entry: HistoryEntry) -> String? {
+        if let item = matchingGiftCard(for: entry) {
+            return item.formattedValue
+        }
+        if let rewardId = entry.rewardId,
+           let reward = rewardsVM.rewards.first(where: { $0.id == rewardId }) {
+            return reward.formattedGiftCardValue
+        }
+        if let reward = rewardsVM.rewards.first(where: { $0.name == entry.title }) {
+            return reward.formattedGiftCardValue
+        }
+        return nil
+    }
+
+    func matchingGiftCard(for entry: HistoryEntry) -> GiftCardVaultItem? {
+        if let submissionId = entry.submissionId,
+           let item = session.giftCardVaultItems.first(where: { $0.submissionId == submissionId }) {
+            return item
+        }
+        if let rewardId = entry.rewardId,
+           let item = session.giftCardVaultItems.first(where: { $0.rewardId == rewardId }) {
+            return item
+        }
+        return session.giftCardVaultItems.first(where: { $0.rewardName == entry.title })
     }
 
     func sanitizedIcon(_ icon: String?) -> String? {
@@ -336,6 +413,26 @@ private extension ParentHistoryView {
         return rewardIcon(for: submission) ?? "🎁"
     }
 
+    func rewardImageURL(for submission: Submission) -> URL? {
+        if let imageURL = submission.giftCardConfig?.brandImageURL,
+           let url = URL(string: imageURL) {
+            return url
+        }
+        if let rewardId = submission.rewardId,
+           let reward = rewardsVM.rewards.first(where: { $0.id == rewardId }),
+           let imageURL = reward.giftCardBrandImageURL,
+           let url = URL(string: imageURL) {
+            return url
+        }
+        if let rewardName = submission.rewardName,
+           let reward = rewardsVM.rewards.first(where: { $0.name == rewardName }),
+           let imageURL = reward.giftCardBrandImageURL,
+           let url = URL(string: imageURL) {
+            return url
+        }
+        return nil
+    }
+
     private var errorBinding: Binding<Bool> {
         Binding(
             get: { session.errorMessage != nil },
@@ -346,6 +443,9 @@ private extension ParentHistoryView {
     func canReverse(_ entry: HistoryEntry) -> Bool {
         guard session.profile?.role == .parent else { return false }
         guard !entry.isReversed else { return false }
+        if entry.type == .rewardRedeemed, rewardImageURL(for: entry) != nil {
+            return false
+        }
         switch entry.type {
         case .choreCompleted, .rewardRedeemed:
             if let result = entry.result {
@@ -386,9 +486,15 @@ private extension ParentHistoryView {
     }
 
     func approve(_ sub: Submission) {
+        if sub.isGiftCardReward {
+            submissionPendingGiftCardApproval = sub
+            return
+        }
         Task {
-            await session.approveSubmission(sub)
-            await reloadAll()
+            let success = await session.approveSubmission(sub)
+            if success {
+                await reloadAll()
+            }
         }
     }
 
@@ -427,6 +533,7 @@ private struct SubmissionRowView: View {
     let sub: Submission
     let kidName: String
     let reviewerName: String?
+    let rewardImageURL: URL?
     let rewardIcon: String
     let onApprove: () -> Void
     let onReject: () -> Void
@@ -532,6 +639,20 @@ private struct SubmissionRowView: View {
                 if sub.type == .chore {
                     Image(systemName: "photo")
                         .foregroundStyle(Color.secondary)
+                } else if let rewardImageURL {
+                    AsyncImage(url: rewardImageURL) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        default:
+                            Text(rewardIcon)
+                                .font(.title2)
+                                .foregroundStyle(Color.secondary)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 } else {
                     Text(rewardIcon)
                         .font(.title2)
@@ -564,21 +685,26 @@ private struct HistoryEntryRowView: View {
     let entry: HistoryEntry
     let kidName: String
     let decidedByName: String?
+    let entryImageURL: URL?
+    let giftCardValueText: String?
     let onTapPhoto: () -> Void
     var onReversePenalty: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(entryIcon)
+                artwork
                 Text(entry.title)
                     .font(.headline)
                 Spacer()
                 amountBadge
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack( alignment: .leading, spacing: 4) {
                 Label(kidName, systemImage: "person")
                 Label(formattedDate(entry.timestamp), systemImage: "calendar")
+                if let giftCardValueText {
+                    Label(giftCardValueText, systemImage: "dollarsign").padding(.leading, 4)
+                }
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
@@ -653,6 +779,36 @@ private struct HistoryEntryRowView: View {
         case .rewardRedeemed: return "🎁"
         case .penaltyReversed: return "↩️"
         }
+    }
+
+    @ViewBuilder
+    private var artwork: some View {
+        if let entryImageURL {
+            AsyncImage(url: entryImageURL) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                default:
+                    fallbackArtwork
+                }
+            }
+            .frame(width: 32, height: 32)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        } else {
+            fallbackArtwork
+        }
+    }
+
+    private var fallbackArtwork: some View {
+        Circle()
+            .fill(Color.accentColor.opacity(0.18))
+            .frame(width: 32, height: 32)
+            .overlay(
+                Text(entryIcon)
+                    .font(.body)
+            )
     }
 
     private var amountBadge: some View {

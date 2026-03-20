@@ -118,6 +118,11 @@ private extension SettingsView {
                 } label: {
                     Text("Leave Current Family")
                 }
+                if session.profile?.role == .parent {
+                    Label("If this family is deleted, all wallet funds will be lost.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
             } else {
                 Text("You aren’t part of a family yet.")
                     .foregroundStyle(.secondary)
@@ -371,7 +376,7 @@ private extension SettingsView {
         // Build warning message based on role
         var message = "Leaving this family will remove you from all associated data."
         if session.profile?.role == .parent {
-            message += " If you are the only parent in this family, the family and its data will be deleted."
+            message += " If you are the only parent in this family, the family will be archived and all remaining wallet funds will be lost."
         }
         leaveWarningMessage = message
         showLeaveAlert = true
@@ -380,7 +385,7 @@ private extension SettingsView {
     func deleteAccountTapped() {
         var message = "Deleting your account permanently removes your profile and sign-in access."
         if session.profile?.role == .parent {
-            message += " If you are the last parent in this family, the family and its data will be deleted."
+            message += " If you are the last parent in this family, the family will be archived and all remaining wallet funds will be lost."
         } else if session.currentFamily != nil {
             message += " You will be removed from your family, assignments, and submissions tied to your account."
         }

@@ -144,19 +144,28 @@ private extension KidRewardsView {
         NavigationStack {
             VStack(alignment: .leading, spacing: AppSpacing.section) {
                 HStack(spacing: 12) {
-                    Text(reward.icon.isEmpty ? "🎁" : reward.icon)
-                        .font(.system(size: 48))
+                    rewardArtwork(for: reward, size: 48, cornerRadius: 16)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(reward.name)
                             .font(.title3.bold())
                         Text("Cost: \(reward.cost) stars")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                        if reward.isGiftCard, let value = reward.formattedGiftCardValue {
+                            Text("Gift card value: \(value)")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 if !reward.details.isEmpty {
                     Text(reward.details)
                         .font(.body)
+                        .foregroundStyle(.secondary)
+                }
+                if reward.isGiftCard {
+                    Text("After approval, this gift card will appear in your Rewards History.")
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -235,6 +244,46 @@ private extension KidRewardsView {
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .shadow(radius: 4)
     }
+
+    @ViewBuilder
+    func rewardArtwork(for reward: Reward, size: CGFloat, cornerRadius: CGFloat) -> some View {
+        if reward.isGiftCard,
+           let imageURL = reward.giftCardBrandImageURL,
+           let url = URL(string: imageURL) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                default:
+                    fallbackRewardArtwork(for: reward, size: size)
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            fallbackRewardArtwork(for: reward, size: size)
+        }
+    }
+
+    func fallbackRewardArtwork(for reward: Reward, size: CGFloat) -> some View {
+        let palette: [Color] = [.pink, .yellow, .green, .orange, .purple, .teal, .blue]
+        let seed = reward.icon.isEmpty ? reward.name : reward.icon
+        var hash = 0
+        for scalar in seed.unicodeScalars {
+            hash = (hash &* 31) &+ Int(scalar.value)
+        }
+        let accentColor = palette[abs(hash) % palette.count]
+
+        return Circle()
+            .fill(accentColor.opacity(0.3))
+            .frame(width: size, height: size)
+            .overlay(
+                Text(reward.icon.isEmpty ? "🎯" : reward.icon)
+                    .font(.system(size: max(20, size * 0.5)))
+            )
+    }
 }
 
 private struct KidRewardTile: View {
@@ -257,32 +306,41 @@ private struct KidRewardTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 14) {
-                Circle()
-                    .fill(accentColor.opacity(0.3))
-                    .frame(width: 46, height: 46)
-                    .overlay(
-                        Text(reward.icon.isEmpty ? "🎯" : reward.icon)
-                            .font(.title2)
-                    )
+                artwork
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(reward.name)
-                        .font(.headline)
-
-                    if !reward.details.isEmpty {
-                        Text(reward.details)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                    HStack(spacing: 8) {
+                        Text(reward.name)
+                            .font(.headline)
+                    }
+                    
+                    if !reward.isGiftCard {
+                        if !reward.details.isEmpty {
+                            Text(reward.details)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
                     }
 
-                    Label("Cost: \(reward.cost) stars", systemImage: "star.circle")
-                        .labelStyle(.titleAndIcon)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Color.yellow.opacity(0.3)))
+                    HStack {
+                        Label("Cost: \(reward.cost) stars", systemImage: "star.circle")
+                            .labelStyle(.titleAndIcon)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.yellow.opacity(0.3)))
+                        if reward.isGiftCard, let value = reward.formattedGiftCardAmount {
+                            Label(value, systemImage: "dollarsign.circle")
+                                .labelStyle(.titleAndIcon)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Color.green.opacity(0.3)))
+                        }
+                    }
                 }
 
                 Spacer()
@@ -301,6 +359,38 @@ private struct KidRewardTile: View {
         .opacity(canRedeem ? 1 : 0.6)
         .accessibilityAction(named: Text("Redeem"), onRedeem)
         .accessibilityHint(canRedeem ? "Redeem this reward" : "Not enough stars yet")
+    }
+
+    @ViewBuilder
+    private var artwork: some View {
+        if reward.isGiftCard,
+           let imageURL = reward.giftCardBrandImageURL,
+           let url = URL(string: imageURL) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                default:
+                    fallbackArtwork
+                }
+            }
+            .frame(width: 46, height: 46)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        } else {
+            fallbackArtwork
+        }
+    }
+
+    private var fallbackArtwork: some View {
+        Circle()
+            .fill(accentColor.opacity(0.3))
+            .frame(width: 46, height: 46)
+            .overlay(
+                Text(reward.icon.isEmpty ? "🎯" : reward.icon)
+                    .font(.title2)
+            )
     }
 }
 

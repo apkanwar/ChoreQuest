@@ -13,6 +13,9 @@ import FirebaseCore
 import UIKit
 import UserNotifications
 #endif
+#if canImport(StripePaymentSheet)
+import StripePaymentSheet
+#endif
 
 @main
 struct ChoreQuestApp: App {
@@ -70,6 +73,19 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         NSLog("APNs registration failed: \(error.localizedDescription)")
+    }
+
+    func application(
+        _ app: UIApplication,
+        open url: URL,
+        options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+    ) -> Bool {
+#if canImport(StripePaymentSheet)
+        if StripeAPI.handleURLCallback(with: url) {
+            return true
+        }
+#endif
+        return false
     }
 
     // Show banners/sounds when app is in foreground.

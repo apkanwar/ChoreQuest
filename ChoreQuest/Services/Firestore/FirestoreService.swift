@@ -10,11 +10,19 @@ protocol FirestoreService {
     func createInvite(familyId: String, role: UserRole, maxUses: Int?) async throws -> FamilyInvite
     func joinFamily(withInviteCode code: String, user profile: UserProfile) async throws -> (family: Family, role: UserRole)
     func fetchFamilySnapshot(familyId: String) async throws -> FamilyDataSnapshot
+    func fetchFamilyWalletSnapshot(familyId: String) async throws -> FamilyWalletSnapshot
+    func fetchWalletTopUpRecord(familyId: String, topUpId: String) async throws -> WalletTopUpRecord?
+    func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem]
+    func fetchGiftCardVaultItems(familyId: String, userId: String, role: UserRole) async throws -> [GiftCardVaultItem]
     func fetchLatestInvite(familyId: String, role: UserRole) async throws -> FamilyInvite?
     func fetchUserRoleInFamily(familyId: String, userId: String) async throws -> UserRole?
 
     func updateFamilyName(familyId: String, name: String) async throws
     func updateParentColor(familyId: String, parentUid: String, colorHex: String) async throws
+    func adjustFamilyWallet(familyId: String, amountMinor: Int, note: String?) async throws -> FamilyWallet
+    func createWalletPaymentMethodsSession(familyId: String, parentUid: String) async throws -> WalletPaymentMethodsSession
+    func createWalletPaymentMethodSetupIntent(familyId: String, parentUid: String) async throws -> WalletPaymentMethodSetupIntentSession
+    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, amountMinor: Int) async throws -> WalletTopUpCheckoutSession
 
     func saveKids(_ kids: [Kid], familyId: String) async throws
     func saveChores(_ chores: [Chore], familyId: String) async throws
@@ -36,7 +44,13 @@ protocol FirestoreService {
     func updateKidStars(kidId: String, delta: Int, familyId: String) async throws -> Int
 
     func fetchSubmissions(familyId: String) async throws -> [Submission]
-    func updateSubmissionStatus(familyId: String, submissionId: UUID, status: SubmissionStatus, rejectionReason: String?) async throws
+    func updateSubmissionStatus(
+        familyId: String,
+        submissionId: UUID,
+        status: SubmissionStatus,
+        rejectionReason: String?,
+        giftCardFulfillment: GiftCardFulfillment?
+    ) async throws
 
     func cancelPendingSubmission(familyId: String, submissionId: UUID, requesterUid: String) async throws
 }
@@ -69,6 +83,10 @@ final class FirebaseFirestoreService: FirestoreService {
         static let invites = "invites"
         static let submissions = "submissions"
         static let history = "history"
+        static let wallet = "wallet"
+        static let walletLedger = "walletLedger"
+        static let walletTopUps = "walletTopUps"
+        static let giftCardVault = "giftCardVault"
     }
 
     private let db = Firestore.firestore()
@@ -187,6 +205,7 @@ final class FirebaseFirestoreService: FirestoreService {
             "name": name,
             "ownerId": ownerUid,
             "members": [ownerUid],
+            "state": FamilyState.active.rawValue,
             "createdAt": FieldValue.serverTimestamp()
         ]
         try await familyRef.setData(familyData)
@@ -200,6 +219,11 @@ final class FirebaseFirestoreService: FirestoreService {
             ownerProfile.colorHex = randomParentColorHex()
         }
         try await saveUserProfile(ownerProfile)
+        try await familyRef.collection(Collection.wallet).document("state").setData([
+            "currencyCode": GiftCardCatalog.defaultCurrencyCode,
+            "availableMinor": 0,
+            "updatedAt": FieldValue.serverTimestamp()
+        ], merge: true)
 
         let family = Family(
             id: familyRef.documentID,
@@ -207,6 +231,7 @@ final class FirebaseFirestoreService: FirestoreService {
             ownerId: ownerUid,
             inviteCode: "",
             members: [ownerUid],
+            state: .active,
             createdAt: Date()
         )
         return family
@@ -309,6 +334,9 @@ final class FirebaseFirestoreService: FirestoreService {
             throw NSError(domain: "FirestoreService", code: 404, userInfo: [NSLocalizedDescriptionKey: "Family not found."])
         }
         let family = try decodeFamily(id: familyRef.documentID, data: familyData)
+        guard family.state == .active else {
+            throw NSError(domain: "FirestoreService", code: 410, userInfo: [NSLocalizedDescriptionKey: "This family is archived."])
+        }
 
         let memberUid = currentUid(fallback: profile.id)
 
@@ -362,6 +390,9 @@ final class FirebaseFirestoreService: FirestoreService {
             throw NSError(domain: "FirestoreService", code: 404, userInfo: [NSLocalizedDescriptionKey: "Family not found."])
         }
         let family = try decodeFamily(id: familyDoc.documentID, data: familyData)
+        guard family.state == .active else {
+            throw NSError(domain: "FirestoreService", code: 410, userInfo: [NSLocalizedDescriptionKey: "Family is archived."])
+        }
 
         async let membersTask = fetchFamilyProfiles(familyId: family.id)
         async let choresTask = fetchChores(familyId: family.id)
@@ -374,6 +405,65 @@ final class FirebaseFirestoreService: FirestoreService {
         let rewards = try await rewardsTask
 
         return FamilyDataSnapshot(family: family, kids: kids, parents: parents, chores: chores, rewards: rewards)
+    }
+
+    func fetchFamilyWalletSnapshot(familyId: String) async throws -> FamilyWalletSnapshot {
+        let familyRef = db.collection(Collection.families).document(familyId)
+        let walletSnap = try await familyRef.collection(Collection.wallet).document("state").getDocument()
+        let ledgerSnap = try await familyRef.collection(Collection.walletLedger)
+            .order(by: "createdAt", descending: true)
+            .getDocuments()
+
+        let wallet = decodeFamilyWallet(data: walletSnap.data() ?? [:])
+        let ledger = ledgerSnap.documents.compactMap { document in
+            try? decodeWalletLedgerEntry(id: document.documentID, data: document.data())
+        }
+        return FamilyWalletSnapshot(wallet: wallet, ledger: ledger)
+    }
+
+    func fetchWalletTopUpRecord(familyId: String, topUpId: String) async throws -> WalletTopUpRecord? {
+        let familyRef = db.collection(Collection.families).document(familyId)
+        let snapshot = try await familyRef.collection(Collection.walletTopUps).document(topUpId).getDocument()
+        guard let data = snapshot.data() else { return nil }
+        return decodeWalletTopUpRecord(id: snapshot.documentID, data: data)
+    }
+
+    func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem] {
+#if canImport(FirebaseFunctions)
+        let callable = functions.httpsCallable("fetchGiftCardCatalog")
+        let result = try await callable.call()
+        guard
+            let data = result.data as? [String: Any],
+            let rawItems = data["items"] as? [[String: Any]]
+        else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid gift card catalog response."]
+            )
+        }
+        return rawItems.compactMap(decodeGiftCardCatalogItem)
+#else
+        return GiftCardCatalog.previewItems
+#endif
+    }
+
+    func fetchGiftCardVaultItems(familyId: String, userId: String, role: UserRole) async throws -> [GiftCardVaultItem] {
+        let familyRef = db.collection(Collection.families).document(familyId)
+        let collection = familyRef.collection(Collection.giftCardVault)
+
+        let snapshot: QuerySnapshot
+        switch role {
+        case .parent:
+            snapshot = try await collection.getDocuments()
+        case .kid:
+            snapshot = try await collection.whereField("kidId", isEqualTo: userId).getDocuments()
+        }
+
+        return snapshot.documents.compactMap { document in
+            try? decodeGiftCardVaultItem(id: document.documentID, data: document.data())
+        }
+        .sorted { $0.deliveredAt > $1.deliveredAt }
     }
 
     func fetchLatestInvite(familyId: String, role: UserRole) async throws -> FamilyInvite? {
@@ -409,8 +499,10 @@ final class FirebaseFirestoreService: FirestoreService {
         let storedFamilyId = data["familyId"] as? String
         var isMember = storedFamilyId == familyId
         var isOwner = false
+        var familyState: FamilyState = .active
         if let familyDoc = try? await db.collection(Collection.families).document(familyId).getDocument(),
            let familyData = familyDoc.data() {
+            familyState = (familyData["state"] as? String).flatMap(FamilyState.init(rawValue:)) ?? .active
             if let familyMembers = familyData["members"] as? [String],
                familyMembers.contains(userId) {
                 isMember = true
@@ -419,6 +511,7 @@ final class FirebaseFirestoreService: FirestoreService {
                 isOwner = true
             }
         }
+        guard familyState == .active else { return nil }
         guard isMember else { return nil }
         if let roleRaw = data["role"] as? String, let role = UserRole(rawValue: roleRaw) {
             return role
@@ -458,21 +551,16 @@ final class FirebaseFirestoreService: FirestoreService {
 
         // If a parent leaves and they are the last parent, delete the entire family
         if leavingRole == .parent && parentCount <= 1 {
-            try await deleteCollection(familyRef.collection(Collection.chores))
-            try await deleteCollection(familyRef.collection(Collection.rewards))
-            try await deleteCollection(familyRef.collection(Collection.invites))
-            try await deleteCollection(familyRef.collection(Collection.submissions))
-            try await deleteCollection(familyRef.collection(Collection.history))
-            try await familyRef.delete()
-            storedParentColorsRemoveFamily(familyId: familyId)
-        } else {
-            // Otherwise, remove only this member
-            try await familyRef.setData([
-                "members": FieldValue.arrayRemove([profile.id]),
-                "updatedAt": FieldValue.serverTimestamp()
-            ], merge: true)
-            storedParentColorsRemoveMember(familyId: familyId, parentUid: profile.id)
+            try await archiveFamily(familyRef: familyRef, familyId: familyId, members: members)
+            return
         }
+
+        // Otherwise, remove only this member
+        try await familyRef.setData([
+            "members": FieldValue.arrayRemove([profile.id]),
+            "updatedAt": FieldValue.serverTimestamp()
+        ], merge: true)
+        storedParentColorsRemoveMember(familyId: familyId, parentUid: profile.id)
 
         try await db.collection(Collection.users).document(profile.id).setData([
             "familyId": FieldValue.delete(),
@@ -496,14 +584,8 @@ final class FirebaseFirestoreService: FirestoreService {
         let shouldDeleteFamily = isParentMember && remainingParents.isEmpty
 
         if shouldDeleteFamily {
-            try await deleteCollection(familyRef.collection(Collection.chores))
-            try await deleteCollection(familyRef.collection(Collection.rewards))
-            try await deleteCollection(familyRef.collection(Collection.invites))
-            try await deleteCollection(familyRef.collection(Collection.submissions))
-            try await deleteCollection(familyRef.collection(Collection.history))
-            try await familyRef.delete()
+            try await archiveFamily(familyRef: familyRef, familyId: familyId, members: members)
             try await db.collection(Collection.users).document(profile.id).delete()
-            storedParentColorsRemoveFamily(familyId: familyId)
             return
         }
 
@@ -587,6 +669,123 @@ final class FirebaseFirestoreService: FirestoreService {
             "colorHex": colorHex,
             "updatedAt": FieldValue.serverTimestamp()
         ], merge: true)
+    }
+
+    func adjustFamilyWallet(familyId: String, amountMinor: Int, note: String?) async throws -> FamilyWallet {
+#if canImport(FirebaseFunctions)
+        let callable = functions.httpsCallable("adjustFamilyWallet")
+        var payload: [String: Any] = [
+            "familyId": familyId,
+            "amountMinor": amountMinor
+        ]
+        if let note, !note.isEmpty {
+            payload["note"] = note
+        }
+
+        let result = try await callable.call(payload)
+        if let data = result.data as? [String: Any] {
+            return decodeFamilyWallet(data: data)
+        }
+        return try await fetchFamilyWalletSnapshot(familyId: familyId).wallet
+#else
+        throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to manage the family wallet."])
+#endif
+    }
+
+    func createWalletPaymentMethodsSession(familyId: String, parentUid: String) async throws -> WalletPaymentMethodsSession {
+#if canImport(FirebaseFunctions)
+        let callable = functions.httpsCallable("createWalletPaymentMethodsSession")
+        let result = try await callable.call([
+            "familyId": familyId,
+            "parentUid": parentUid,
+        ])
+        guard let data = result.data as? [String: Any] else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid payment methods session response."]
+            )
+        }
+        guard
+            let publishableKey = data["publishableKey"] as? String,
+            let customerId = data["customerId"] as? String,
+            let customerSessionClientSecret = data["customerSessionClientSecret"] as? String
+        else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Payment methods session response was missing required fields."]
+            )
+        }
+        return WalletPaymentMethodsSession(
+            publishableKey: publishableKey,
+            customerId: customerId,
+            customerSessionClientSecret: customerSessionClientSecret
+        )
+#else
+        throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to manage payment methods."])
+#endif
+    }
+
+    func createWalletPaymentMethodSetupIntent(familyId: String, parentUid: String) async throws -> WalletPaymentMethodSetupIntentSession {
+#if canImport(FirebaseFunctions)
+        let callable = functions.httpsCallable("createWalletPaymentMethodSetupIntent")
+        let result = try await callable.call([
+            "familyId": familyId,
+            "parentUid": parentUid,
+        ])
+        guard let data = result.data as? [String: Any],
+              let setupIntentClientSecret = data["setupIntentClientSecret"] as? String else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid setup intent response."]
+            )
+        }
+        return WalletPaymentMethodSetupIntentSession(setupIntentClientSecret: setupIntentClientSecret)
+#else
+        throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to create payment setup intents."])
+#endif
+    }
+
+    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, amountMinor: Int) async throws -> WalletTopUpCheckoutSession {
+#if canImport(FirebaseFunctions)
+        let callable = functions.httpsCallable("createWalletTopUpCheckoutSession")
+        let result = try await callable.call([
+            "familyId": familyId,
+            "parentUid": parentUid,
+            "amountMinor": amountMinor,
+        ])
+        guard let data = result.data as? [String: Any] else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid wallet top-up session response."]
+            )
+        }
+        guard
+            let publishableKey = data["publishableKey"] as? String,
+            let paymentIntentClientSecret = data["paymentIntentClientSecret"] as? String,
+            let customerId = data["customerId"] as? String,
+            let customerSessionClientSecret = data["customerSessionClientSecret"] as? String,
+            let topUpId = data["topUpId"] as? String
+        else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Wallet top-up session response was missing required fields."]
+            )
+        }
+        return WalletTopUpCheckoutSession(
+            publishableKey: publishableKey,
+            paymentIntentClientSecret: paymentIntentClientSecret,
+            customerId: customerId,
+            customerSessionClientSecret: customerSessionClientSecret,
+            topUpId: topUpId
+        )
+#else
+        throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to fund the family wallet."])
+#endif
     }
 
     func saveKids(_ kids: [Kid], familyId: String) async throws {
@@ -692,6 +891,8 @@ final class FirebaseFirestoreService: FirestoreService {
                 "cost": reward.cost,
                 "details": reward.details,
                 "icon": reward.icon,
+                "kind": reward.kind.rawValue,
+                "giftCardConfig": reward.giftCardConfig.map(encodeGiftCardConfig) ?? FieldValue.delete(),
                 "updatedAt": FieldValue.serverTimestamp()
             ]
             batch.setData(data, forDocument: ref, merge: true)
@@ -722,6 +923,12 @@ final class FirebaseFirestoreService: FirestoreService {
         }
         if let rewardName = submission.rewardName {
             data["rewardName"] = rewardName
+        }
+        if let rewardKind = submission.rewardKind {
+            data["rewardKind"] = rewardKind.rawValue
+        }
+        if let giftCardConfig = submission.giftCardConfig {
+            data["giftCardConfig"] = encodeGiftCardConfig(giftCardConfig)
         }
         if let rewardStars = submission.rewardStars {
             data["rewardStars"] = rewardStars
@@ -844,6 +1051,21 @@ final class FirebaseFirestoreService: FirestoreService {
                     )
                 }
 
+                let historyData = historySnap.data() ?? [:]
+                if historyData["type"] as? String == HistoryType.rewardRedeemed.rawValue,
+                   let submissionId = historyData["submissionId"] as? String,
+                   !submissionId.isEmpty {
+                    let giftCardRef = familyRef.collection(Collection.giftCardVault).document(submissionId)
+                    let giftCardSnap = try txn.getDocument(giftCardRef)
+                    if giftCardSnap.exists {
+                        throw NSError(
+                            domain: "FirebaseFirestoreService",
+                            code: 400,
+                            userInfo: [NSLocalizedDescriptionKey: "Gift card rewards cannot be reversed."]
+                        )
+                    }
+                }
+
                 let kidSnap = try txn.getDocument(kidRef)
                 guard kidSnap.exists else {
                     throw NSError(
@@ -905,6 +1127,8 @@ final class FirebaseFirestoreService: FirestoreService {
                 choreName: data["choreName"] as? String,
                 rewardId: (data["rewardId"] as? String).flatMap(UUID.init(uuidString:)),
                 rewardName: data["rewardName"] as? String,
+                rewardKind: (data["rewardKind"] as? String).flatMap(RewardKind.init(rawValue:)),
+                giftCardConfig: decodeGiftCardConfig(data["giftCardConfig"]),
                 rewardStars: data["rewardStars"] as? Int,
                 rewardCost: data["rewardCost"] as? Int,
                 storagePath: data["storagePath"] as? String,
@@ -917,7 +1141,13 @@ final class FirebaseFirestoreService: FirestoreService {
         }
     }
 
-    func updateSubmissionStatus(familyId: String, submissionId: UUID, status: SubmissionStatus, rejectionReason: String?) async throws {
+    func updateSubmissionStatus(
+        familyId: String,
+        submissionId: UUID,
+        status: SubmissionStatus,
+        rejectionReason: String?,
+        giftCardFulfillment: GiftCardFulfillment?
+    ) async throws {
         guard status != .pending else { return }
 #if canImport(FirebaseFunctions)
         let callable = functions.httpsCallable("approveOrRejectSubmission")
@@ -927,6 +1157,20 @@ final class FirebaseFirestoreService: FirestoreService {
             "decision": status.rawValue
         ]
         if let rejectionReason { data["note"] = rejectionReason }
+        if let giftCardFulfillment {
+            let sanitized = giftCardFulfillment.sanitized
+            var payload: [String: Any] = [:]
+            if !sanitized.claimURL.isEmpty { payload["claimURL"] = sanitized.claimURL }
+            if !sanitized.code.isEmpty { payload["code"] = sanitized.code }
+            if !sanitized.pin.isEmpty { payload["pin"] = sanitized.pin }
+            if !sanitized.note.isEmpty { payload["note"] = sanitized.note }
+            if let providerMetadata = sanitized.providerMetadata, !providerMetadata.isEmpty {
+                payload["providerMetadata"] = providerMetadata
+            }
+            if !payload.isEmpty {
+                data["giftCardFulfillment"] = payload
+            }
+        }
         _ = try await callable.call(data)
 #else
         throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to review submissions."])
@@ -1018,8 +1262,40 @@ final class FirebaseFirestoreService: FirestoreService {
         let ownerId = data["ownerId"] as? String ?? ""
         let inviteCode = data["inviteCode"] as? String ?? ""
         let members = data["members"] as? [String] ?? []
+        let state = (data["state"] as? String).flatMap(FamilyState.init(rawValue:)) ?? .active
         let createdAt = (data["createdAt"] as? Timestamp)?.dateValue()
-        return Family(id: id, name: name, ownerId: ownerId, inviteCode: inviteCode, members: members, createdAt: createdAt)
+        return Family(id: id, name: name, ownerId: ownerId, inviteCode: inviteCode, members: members, state: state, createdAt: createdAt)
+    }
+
+    private func archiveFamily(
+        familyRef: DocumentReference,
+        familyId: String,
+        members: [UserProfile]
+    ) async throws {
+        let timestamp = FieldValue.serverTimestamp()
+        let batch = db.batch()
+
+        batch.setData([
+            "members": [],
+            "state": FamilyState.archived.rawValue,
+            "updatedAt": timestamp
+        ], forDocument: familyRef, merge: true)
+
+        for member in members {
+            var userData: [String: Any] = [
+                "familyId": FieldValue.delete(),
+                "role": FieldValue.delete(),
+                "updatedAt": timestamp
+            ]
+            if member.role == .kid {
+                userData["stars"] = 0
+            }
+            batch.setData(userData, forDocument: db.collection(Collection.users).document(member.id), merge: true)
+        }
+
+        try await batch.commit()
+        try await deleteCollection(familyRef.collection(Collection.invites))
+        storedParentColorsRemoveFamily(familyId: familyId)
     }
 
     private func fetchFamilyProfiles(familyId: String) async throws -> [UserProfile] {
@@ -1112,7 +1388,157 @@ final class FirebaseFirestoreService: FirestoreService {
         let cost = data["cost"] as? Int ?? 0
         let details = data["details"] as? String ?? ""
         let icon = data["icon"] as? String ?? "🎁"
-        return Reward(id: UUID(uuidString: id) ?? UUID(), name: name, cost: cost, details: details, icon: icon)
+        let kind = (data["kind"] as? String).flatMap(RewardKind.init(rawValue:)) ?? .standard
+        let giftCardConfig = decodeGiftCardConfig(data["giftCardConfig"])
+        return Reward(
+            id: UUID(uuidString: id) ?? UUID(),
+            name: name,
+            cost: cost,
+            details: details,
+            icon: icon,
+            kind: kind,
+            giftCardConfig: giftCardConfig
+        )
+    }
+
+    private func encodeGiftCardConfig(_ config: GiftCardConfig) -> [String: Any] {
+        [
+            "provider": config.provider.rawValue,
+            "brandCode": config.brandCode as Any,
+            "brandImageURL": config.brandImageURL as Any,
+            "brandName": config.brandName,
+            "displayValueMinor": config.displayValueMinor,
+            "currencyCode": config.currencyCode
+        ].compactMapValues { $0 }
+    }
+
+    private func decodeGiftCardConfig(_ rawValue: Any?) -> GiftCardConfig? {
+        guard let data = rawValue as? [String: Any] else { return nil }
+        let provider = (data["provider"] as? String).flatMap(GiftCardProvider.init(rawValue:)) ?? .manual
+        let brandCode = data["brandCode"] as? String
+        let brandImageURL = data["brandImageURL"] as? String
+        let brandName = data["brandName"] as? String ?? ""
+        let displayValueMinor = data["displayValueMinor"] as? Int ?? 0
+        let currencyCode = data["currencyCode"] as? String ?? GiftCardCatalog.defaultCurrencyCode
+        guard !brandName.isEmpty, displayValueMinor > 0 else { return nil }
+        return GiftCardConfig(
+            provider: provider,
+            brandCode: brandCode,
+            brandImageURL: brandImageURL,
+            brandName: brandName,
+            displayValueMinor: displayValueMinor,
+            currencyCode: currencyCode
+        )
+    }
+
+    private func decodeGiftCardCatalogItem(_ data: [String: Any]) -> GiftCardCatalogItem? {
+        let provider = (data["provider"] as? String).flatMap(GiftCardProvider.init(rawValue:)) ?? .giftbit
+        let brandCode = (data["brandCode"] as? String) ?? (data["brand_code"] as? String) ?? (data["id"] as? String) ?? ""
+        let displayName = data["name"] as? String ?? data["displayName"] as? String ?? data["brandName"] as? String ?? ""
+        let currencyCode = data["currencyCode"] as? String ?? GiftCardCatalog.defaultCurrencyCode
+        let countryCode = data["countryCode"] as? String ?? GiftCardCatalog.defaultCountryCode
+        let minValueMinor = data["minValueMinor"] as? Int ?? 0
+        let maxValueMinor = data["maxValueMinor"] as? Int ?? 0
+        let allowedValuesMinor = data["allowedValuesMinor"] as? [Int]
+        guard !brandCode.isEmpty, !displayName.isEmpty, minValueMinor > 0, maxValueMinor >= minValueMinor else {
+            return nil
+        }
+        return GiftCardCatalogItem(
+            provider: provider,
+            brandCode: brandCode,
+            displayName: displayName,
+            brandImageURL: data["brandImageURL"] as? String ?? data["image_url"] as? String,
+            fallbackIcon: data["fallbackIcon"] as? String ?? GiftCardCatalog.fallbackIcon(for: displayName, brandCode: brandCode),
+            countryCode: countryCode,
+            currencyCode: currencyCode,
+            minValueMinor: minValueMinor,
+            maxValueMinor: maxValueMinor,
+            allowedValuesMinor: allowedValuesMinor
+        )
+    }
+
+    private func decodeFamilyWallet(data: [String: Any]) -> FamilyWallet {
+        let currencyCode = data["currencyCode"] as? String ?? GiftCardCatalog.defaultCurrencyCode
+        let availableMinor = data["availableMinor"] as? Int ?? 0
+        let updatedAt = (data["updatedAt"] as? Timestamp)?.dateValue()
+        return FamilyWallet(currencyCode: currencyCode, availableMinor: availableMinor, updatedAt: updatedAt)
+    }
+
+    private func decodeWalletLedgerEntry(id: String, data: [String: Any]) throws -> WalletLedgerEntry {
+        let createdAt = (data["createdAt"] as? Timestamp)?.dateValue() ?? Date()
+        return WalletLedgerEntry(
+            id: UUID(uuidString: id) ?? UUID(),
+            type: (data["type"] as? String).flatMap(WalletLedgerType.init(rawValue:)) ?? .adjustment,
+            amountMinor: data["amountMinor"] as? Int ?? 0,
+            balanceAfterMinor: data["balanceAfterMinor"] as? Int ?? 0,
+            currencyCode: data["currencyCode"] as? String ?? GiftCardCatalog.defaultCurrencyCode,
+            note: data["note"] as? String,
+            provider: (data["provider"] as? String).flatMap(GiftCardProvider.init(rawValue:)),
+            brandName: data["brandName"] as? String,
+            faceValueMinor: data["faceValueMinor"] as? Int,
+            serviceFeeMinor: data["serviceFeeMinor"] as? Int,
+            walletChargeMinor: data["walletChargeMinor"] as? Int,
+            providerCampaignId: data["providerCampaignId"] as? String,
+            providerRequestId: data["providerRequestId"] as? String,
+            topUpId: data["topUpId"] as? String,
+            stripePaymentIntentId: data["stripePaymentIntentId"] as? String,
+            submissionId: (data["submissionId"] as? String).flatMap(UUID.init(uuidString:)),
+            rewardId: (data["rewardId"] as? String).flatMap(UUID.init(uuidString:)),
+            kidId: data["kidId"] as? String,
+            rewardName: data["rewardName"] as? String,
+            createdAt: createdAt,
+            createdByUid: data["createdByUid"] as? String
+        )
+    }
+
+    private func decodeWalletTopUpRecord(id: String, data: [String: Any]) -> WalletTopUpRecord {
+        WalletTopUpRecord(
+            id: id,
+            familyId: data["familyId"] as? String ?? "",
+            parentUid: data["parentUid"] as? String ?? "",
+            amountMinor: data["amountMinor"] as? Int ?? 0,
+            currencyCode: data["currencyCode"] as? String ?? GiftCardCatalog.defaultCurrencyCode,
+            status: (data["status"] as? String).flatMap(WalletTopUpStatus.init(rawValue:)) ?? .pending,
+            stripePaymentIntentId: data["stripePaymentIntentId"] as? String,
+            createdAt: (data["createdAt"] as? Timestamp)?.dateValue(),
+            updatedAt: (data["updatedAt"] as? Timestamp)?.dateValue(),
+            completedAt: (data["completedAt"] as? Timestamp)?.dateValue(),
+            failureMessage: data["failureMessage"] as? String
+        )
+    }
+
+    private func decodeGiftCardVaultItem(id: String, data: [String: Any]) throws -> GiftCardVaultItem {
+        let deliveredAt = (data["deliveredAt"] as? Timestamp)?.dateValue() ?? Date()
+        let rewardName = data["rewardName"] as? String ?? "Gift Card"
+        let brandName = data["brandName"] as? String ?? rewardName
+        return GiftCardVaultItem(
+            id: UUID(uuidString: id) ?? UUID(),
+            kidId: data["kidId"] as? String ?? "",
+            familyId: data["familyId"] as? String ?? "",
+            rewardId: (data["rewardId"] as? String).flatMap(UUID.init(uuidString:)),
+            submissionId: (data["submissionId"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID(uuidString: id) ?? UUID(),
+            rewardName: rewardName,
+            brandName: brandName,
+            provider: (data["provider"] as? String).flatMap(GiftCardProvider.init(rawValue:)) ?? .manual,
+            brandCode: data["brandCode"] as? String,
+            brandImageURL: data["brandImageURL"] as? String,
+            status: (data["status"] as? String).flatMap(GiftCardVaultStatus.init(rawValue:)) ?? .available,
+            maskedCode: data["maskedCode"] as? String,
+            claimURL: data["claimURL"] as? String,
+            code: data["code"] as? String,
+            pin: data["pin"] as? String,
+            currencyCode: data["currencyCode"] as? String ?? GiftCardCatalog.defaultCurrencyCode,
+            valueMinor: data["valueMinor"] as? Int ?? 0,
+            serviceFeeMinor: data["serviceFeeMinor"] as? Int ?? 0,
+            walletChargeMinor: data["walletChargeMinor"] as? Int,
+            note: data["note"] as? String,
+            deliveredAt: deliveredAt,
+            deliveredByUid: data["deliveredByUid"] as? String,
+            providerCampaignId: data["providerCampaignId"] as? String,
+            providerGiftId: data["providerGiftId"] as? String,
+            providerRequestId: data["providerRequestId"] as? String,
+            providerMetadata: data["providerMetadata"] as? [String: String]
+        )
     }
 
     private func generateInviteCode(length: Int = 6) -> String {
@@ -1148,9 +1574,61 @@ final class MockFirestoreService: FirestoreService {
     private var storedInvitesByCode: [String: FamilyInvite] = [:]
     private var storedSubmissionsByFamily: [String: [Submission]] = [:]
     private var storedHistoryByFamily: [String: [HistoryEntry]] = [:]
+    private var storedFamilyWalletByFamily: [String: FamilyWallet] = [:]
+    private var storedWalletLedgerByFamily: [String: [WalletLedgerEntry]] = [:]
+    private var storedWalletTopUpsByFamily: [String: [String: WalletTopUpRecord]] = [:]
+    private var storedBillingCustomerIdByParent: [String: String] = [:]
+    private var storedGiftCardVaultByFamily: [String: [GiftCardVaultItem]] = [:]
+    private var storedGiftCardCatalogItems: [GiftCardCatalogItem] = GiftCardCatalog.previewItems
+    private var mockGiftBitAvailableFundsMinorByCurrency: [String: Int] = [GiftCardCatalog.defaultCurrencyCode: 0]
+    private var mockGiftBitFundingShouldFail = false
+    private var mockGiftBitOrderShouldFail = false
+    private var storedGiftBitOperationIds: Set<String> = []
     private var reversedHistoryEntryIdsByFamily: [String: Set<UUID>] = [:]
     private var storedAPNSTokensByUser: [String: Set<String>] = [:]
     private var recordedChoreNotifications: [(familyId: String, choreId: UUID, addedKidIds: [String])] = []
+
+    func resetForTesting() {
+        storedProfiles.removeAll()
+        storedFamilies.removeAll()
+        storedFamilyData.removeAll()
+        storedInvitesByCode.removeAll()
+        storedSubmissionsByFamily.removeAll()
+        storedHistoryByFamily.removeAll()
+        storedFamilyWalletByFamily.removeAll()
+        storedWalletLedgerByFamily.removeAll()
+        storedWalletTopUpsByFamily.removeAll()
+        storedBillingCustomerIdByParent.removeAll()
+        storedGiftCardVaultByFamily.removeAll()
+        storedGiftCardCatalogItems = GiftCardCatalog.previewItems
+        mockGiftBitAvailableFundsMinorByCurrency = [GiftCardCatalog.defaultCurrencyCode: 0]
+        mockGiftBitFundingShouldFail = false
+        mockGiftBitOrderShouldFail = false
+        storedGiftBitOperationIds.removeAll()
+        reversedHistoryEntryIdsByFamily.removeAll()
+        storedAPNSTokensByUser.removeAll()
+        recordedChoreNotifications.removeAll()
+    }
+
+    func configureMockGiftBit(
+        catalogItems: [GiftCardCatalogItem]? = nil,
+        availableFundsMinor: Int? = nil,
+        fundingShouldFail: Bool? = nil,
+        orderShouldFail: Bool? = nil
+    ) {
+        if let catalogItems {
+            storedGiftCardCatalogItems = catalogItems
+        }
+        if let availableFundsMinor {
+            mockGiftBitAvailableFundsMinorByCurrency[GiftCardCatalog.defaultCurrencyCode] = max(0, availableFundsMinor)
+        }
+        if let fundingShouldFail {
+            mockGiftBitFundingShouldFail = fundingShouldFail
+        }
+        if let orderShouldFail {
+            mockGiftBitOrderShouldFail = orderShouldFail
+        }
+    }
 
     func fetchUserProfile(uid: String) async throws -> UserProfile? {
         storedProfiles[uid]
@@ -1187,9 +1665,18 @@ final class MockFirestoreService: FirestoreService {
 
     func createFamily(named name: String, owner profile: UserProfile) async throws -> Family {
         let id = UUID().uuidString
-        let family = Family(id: id, name: name, ownerId: profile.id, inviteCode: "", members: [profile.id], createdAt: Date())
+        let family = Family(
+            id: id,
+            name: name,
+            ownerId: profile.id,
+            inviteCode: "",
+            members: [profile.id],
+            state: .active,
+            createdAt: Date()
+        )
         storedFamilies[id] = family
         storedFamilyData[id] = FamilyDataSnapshot(family: family, kids: [], chores: [], rewards: [])
+        storedFamilyWalletByFamily[id] = FamilyWallet(currencyCode: GiftCardCatalog.defaultCurrencyCode, availableMinor: 0, updatedAt: Date())
         var updatedProfile = profile
         updatedProfile.familyId = id
         updatedProfile.role = .parent
@@ -1236,6 +1723,9 @@ final class MockFirestoreService: FirestoreService {
         if let max = invite.maxUses, invite.usedCount >= max { throw NSError(domain: "MockFirestoreService", code: 403, userInfo: [NSLocalizedDescriptionKey: "Invite already used."]) }
         guard let family = storedFamilies[invite.familyId] else {
             throw NSError(domain: "MockFirestoreService", code: 404, userInfo: [NSLocalizedDescriptionKey: "Family not found."])
+        }
+        guard family.state == .active else {
+            throw NSError(domain: "MockFirestoreService", code: 410, userInfo: [NSLocalizedDescriptionKey: "This family is archived."])
         }
         invite.usedCount += 1
         storedInvitesByCode[invite.code] = invite
@@ -1295,9 +1785,8 @@ final class MockFirestoreService: FirestoreService {
         }
 
         if leavingRole == .parent && parentCount <= 1 {
-            storedFamilies.removeValue(forKey: familyId)
-            storedFamilyData.removeValue(forKey: familyId)
-            storedInvitesByCode = storedInvitesByCode.filter { $0.value.familyId != familyId }
+            archiveFamily(familyId: familyId)
+            return
         } else {
             if var family = storedFamilies[familyId] {
                 family.members.removeAll { $0 == profile.id }
@@ -1315,6 +1804,7 @@ final class MockFirestoreService: FirestoreService {
             updated.stars = 0
             storedProfiles[profile.id] = updated
         }
+        storedBillingCustomerIdByParent.removeValue(forKey: profile.id)
     }
 
     func deleteAccountData(user profile: UserProfile) async throws {
@@ -1330,13 +1820,9 @@ final class MockFirestoreService: FirestoreService {
         let shouldDeleteFamily = isParentMember && remainingParents.isEmpty
 
         if shouldDeleteFamily {
-            storedFamilies.removeValue(forKey: familyId)
-            storedFamilyData.removeValue(forKey: familyId)
-            storedInvitesByCode = storedInvitesByCode.filter { $0.value.familyId != familyId }
-            storedSubmissionsByFamily.removeValue(forKey: familyId)
-            storedHistoryByFamily.removeValue(forKey: familyId)
-            reversedHistoryEntryIdsByFamily.removeValue(forKey: familyId)
+            archiveFamily(familyId: familyId)
             storedProfiles.removeValue(forKey: profile.id)
+            storedBillingCustomerIdByParent.removeValue(forKey: profile.id)
             return
         }
 
@@ -1409,12 +1895,21 @@ final class MockFirestoreService: FirestoreService {
             storedHistoryByFamily[familyId] = history
         }
 
+        if var giftCards = storedGiftCardVaultByFamily[familyId] {
+            giftCards.removeAll { $0.kidId == profile.id }
+            storedGiftCardVaultByFamily[familyId] = giftCards
+        }
+
         storedProfiles.removeValue(forKey: profile.id)
+        storedBillingCustomerIdByParent.removeValue(forKey: profile.id)
     }
 
     func fetchFamilySnapshot(familyId: String) async throws -> FamilyDataSnapshot {
         guard let family = storedFamilies[familyId] else {
             throw NSError(domain: "MockFirestoreService", code: 404, userInfo: [NSLocalizedDescriptionKey: "Family not found."])
+        }
+        guard family.state == .active else {
+            throw NSError(domain: "MockFirestoreService", code: 410, userInfo: [NSLocalizedDescriptionKey: "Family is archived."])
         }
         let members = storedProfiles.values.filter { $0.familyId == familyId }
         let parents: [Parent] = members.compactMap { profile in
@@ -1449,6 +1944,32 @@ final class MockFirestoreService: FirestoreService {
         return snapshot
     }
 
+    func fetchFamilyWalletSnapshot(familyId: String) async throws -> FamilyWalletSnapshot {
+        let wallet = storedFamilyWalletByFamily[familyId] ?? FamilyWallet(currencyCode: GiftCardCatalog.defaultCurrencyCode, availableMinor: 0)
+        let ledger = (storedWalletLedgerByFamily[familyId] ?? []).sorted { $0.createdAt > $1.createdAt }
+        return FamilyWalletSnapshot(wallet: wallet, ledger: ledger)
+    }
+
+    func fetchWalletTopUpRecord(familyId: String, topUpId: String) async throws -> WalletTopUpRecord? {
+        storedWalletTopUpsByFamily[familyId]?[topUpId]
+    }
+
+    func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem] {
+        storedGiftCardCatalogItems
+    }
+
+    func fetchGiftCardVaultItems(familyId: String, userId: String, role: UserRole) async throws -> [GiftCardVaultItem] {
+        let items = storedGiftCardVaultByFamily[familyId] ?? []
+        switch role {
+        case .parent:
+            return items.sorted { $0.deliveredAt > $1.deliveredAt }
+        case .kid:
+            return items
+                .filter { $0.kidId == userId }
+                .sorted { $0.deliveredAt > $1.deliveredAt }
+        }
+    }
+
     func fetchLatestInvite(familyId: String, role: UserRole) async throws -> FamilyInvite? {
         let candidates = storedInvitesByCode.values
             .filter { $0.familyId == familyId && $0.role == role }
@@ -1460,6 +1981,7 @@ final class MockFirestoreService: FirestoreService {
 
     func fetchUserRoleInFamily(familyId: String, userId: String) async throws -> UserRole? {
         guard let profile = storedProfiles[userId] else { return nil }
+        guard storedFamilies[familyId]?.state == .active else { return nil }
         let inProfileFamily = profile.familyId == familyId
         let inFamilyArray = storedFamilies[familyId]?.members.contains(userId) == true
         let isMember = inProfileFamily || inFamilyArray
@@ -1467,6 +1989,33 @@ final class MockFirestoreService: FirestoreService {
         if let role = profile.role { return role }
         let isOwner = storedFamilies[familyId]?.ownerId == userId
         return isOwner ? .parent : nil
+    }
+
+    private func archiveFamily(familyId: String) {
+        if var family = storedFamilies[familyId] {
+            let memberIds = family.members
+            family.members = []
+            family.state = .archived
+            storedFamilies[familyId] = family
+
+            if var snapshot = storedFamilyData[familyId] {
+                snapshot.family = family
+                storedFamilyData[familyId] = snapshot
+            }
+
+            for memberId in memberIds {
+                guard var memberProfile = storedProfiles[memberId] else { continue }
+                memberProfile.familyId = nil
+                memberProfile.role = nil
+                if memberProfile.stars != nil {
+                    memberProfile.stars = 0
+                }
+                storedProfiles[memberId] = memberProfile
+            }
+        }
+
+        storedInvitesByCode = storedInvitesByCode.filter { $0.value.familyId != familyId }
+        storedParentColorsRemoveFamily(familyId: familyId)
     }
 
     func updateFamilyName(familyId: String, name: String) async throws {
@@ -1487,6 +2036,177 @@ final class MockFirestoreService: FirestoreService {
             profile.colorHex = colorHex
             storedProfiles[parentUid] = profile
         }
+    }
+
+    func adjustFamilyWallet(familyId: String, amountMinor: Int, note: String?) async throws -> FamilyWallet {
+        if amountMinor > 0 {
+            throw NSError(
+                domain: "MockFirestoreService",
+                code: 403,
+                userInfo: [NSLocalizedDescriptionKey: "Positive wallet funding must use Stripe checkout."]
+            )
+        }
+        var wallet = storedFamilyWalletByFamily[familyId] ?? FamilyWallet(currencyCode: GiftCardCatalog.defaultCurrencyCode, availableMinor: 0)
+        let updatedBalance = wallet.availableMinor + amountMinor
+        guard updatedBalance >= 0 else {
+            throw NSError(domain: "MockFirestoreService", code: 409, userInfo: [NSLocalizedDescriptionKey: "Wallet balance cannot go below zero."])
+        }
+
+        wallet.availableMinor = updatedBalance
+        wallet.updatedAt = Date()
+        storedFamilyWalletByFamily[familyId] = wallet
+
+        let type: WalletLedgerType = amountMinor >= 0 ? .topUp : .adjustment
+        let entry = WalletLedgerEntry(
+            type: type,
+            amountMinor: amountMinor,
+            balanceAfterMinor: updatedBalance,
+            currencyCode: wallet.currencyCode,
+            note: note,
+            createdAt: Date()
+        )
+        var ledger = storedWalletLedgerByFamily[familyId] ?? []
+        ledger.insert(entry, at: 0)
+        storedWalletLedgerByFamily[familyId] = ledger
+        return wallet
+    }
+
+    func createWalletPaymentMethodsSession(familyId: String, parentUid: String) async throws -> WalletPaymentMethodsSession {
+        let customerId = try ensureBillingCustomerId(familyId: familyId, parentUid: parentUid)
+        return WalletPaymentMethodsSession(
+            publishableKey: "pk_test_mock_chorequest",
+            customerId: customerId,
+            customerSessionClientSecret: "cuss_mock_\(UUID().uuidString)"
+        )
+    }
+
+    func createWalletPaymentMethodSetupIntent(familyId: String, parentUid: String) async throws -> WalletPaymentMethodSetupIntentSession {
+        _ = try ensureBillingCustomerId(familyId: familyId, parentUid: parentUid)
+        return WalletPaymentMethodSetupIntentSession(
+            setupIntentClientSecret: "seti_mock_\(UUID().uuidString)_secret_\(UUID().uuidString)"
+        )
+    }
+
+    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, amountMinor: Int) async throws -> WalletTopUpCheckoutSession {
+        guard amountMinor > 0 else {
+            throw NSError(
+                domain: "MockFirestoreService",
+                code: 422,
+                userInfo: [NSLocalizedDescriptionKey: "Wallet top-up amount must be greater than zero."]
+            )
+        }
+        let customerId = try ensureBillingCustomerId(familyId: familyId, parentUid: parentUid)
+        let wallet = storedFamilyWalletByFamily[familyId] ?? FamilyWallet(currencyCode: GiftCardCatalog.defaultCurrencyCode, availableMinor: 0)
+        guard wallet.currencyCode == GiftCardCatalog.defaultCurrencyCode else {
+            throw NSError(
+                domain: "MockFirestoreService",
+                code: 409,
+                userInfo: [NSLocalizedDescriptionKey: "Wallet top-up currency must be CAD in v1."]
+            )
+        }
+
+        let topUpId = UUID().uuidString
+        let paymentIntentId = "pi_mock_\(UUID().uuidString)"
+        let now = Date()
+        let record = WalletTopUpRecord(
+            id: topUpId,
+            familyId: familyId,
+            parentUid: parentUid,
+            amountMinor: amountMinor,
+            currencyCode: wallet.currencyCode,
+            status: .pending,
+            stripePaymentIntentId: paymentIntentId,
+            createdAt: now,
+            updatedAt: now
+        )
+        var topUps = storedWalletTopUpsByFamily[familyId] ?? [:]
+        topUps[topUpId] = record
+        storedWalletTopUpsByFamily[familyId] = topUps
+
+        return WalletTopUpCheckoutSession(
+            publishableKey: "pk_test_mock_chorequest",
+            paymentIntentClientSecret: "\(paymentIntentId)_secret_\(UUID().uuidString)",
+            customerId: customerId,
+            customerSessionClientSecret: "cuss_mock_\(UUID().uuidString)",
+            topUpId: topUpId
+        )
+    }
+
+    func resolveWalletTopUp(
+        familyId: String,
+        topUpId: String,
+        status: WalletTopUpStatus,
+        stripePaymentIntentId: String? = nil,
+        failureMessage: String? = nil
+    ) async throws -> WalletTopUpRecord {
+        guard var topUps = storedWalletTopUpsByFamily[familyId],
+              var record = topUps[topUpId] else {
+            throw NSError(domain: "MockFirestoreService", code: 404, userInfo: [NSLocalizedDescriptionKey: "Wallet top-up record not found."])
+        }
+
+        if record.status == .succeeded {
+            return record
+        }
+
+        record.updatedAt = Date()
+        if let stripePaymentIntentId {
+            record.stripePaymentIntentId = stripePaymentIntentId
+        }
+
+        switch status {
+        case .pending:
+            record.status = .pending
+            record.failureMessage = nil
+        case .succeeded:
+            var wallet = storedFamilyWalletByFamily[familyId] ?? FamilyWallet(currencyCode: record.currencyCode, availableMinor: 0)
+            wallet.availableMinor += record.amountMinor
+            wallet.updatedAt = Date()
+            storedFamilyWalletByFamily[familyId] = wallet
+
+            let entry = WalletLedgerEntry(
+                id: UUID(uuidString: record.id) ?? UUID(),
+                type: .topUp,
+                amountMinor: record.amountMinor,
+                balanceAfterMinor: wallet.availableMinor,
+                currencyCode: record.currencyCode,
+                note: "Stripe top-up",
+                topUpId: record.id,
+                stripePaymentIntentId: record.stripePaymentIntentId,
+                createdAt: Date(),
+                createdByUid: record.parentUid
+            )
+            var ledger = storedWalletLedgerByFamily[familyId] ?? []
+            ledger.removeAll { $0.topUpId == record.id }
+            ledger.insert(entry, at: 0)
+            storedWalletLedgerByFamily[familyId] = ledger
+
+            record.status = .succeeded
+            record.completedAt = Date()
+            record.failureMessage = nil
+        case .failed, .canceled:
+            record.status = status
+            record.failureMessage = failureMessage
+        }
+
+        topUps[topUpId] = record
+        storedWalletTopUpsByFamily[familyId] = topUps
+        return record
+    }
+
+    private func ensureBillingCustomerId(familyId: String, parentUid: String) throws -> String {
+        guard let profile = storedProfiles[parentUid], profile.familyId == familyId, profile.role == .parent else {
+            throw NSError(
+                domain: "MockFirestoreService",
+                code: 403,
+                userInfo: [NSLocalizedDescriptionKey: "Only parents in the family can fund the wallet."]
+            )
+        }
+        if let customerId = storedBillingCustomerIdByParent[parentUid] {
+            return customerId
+        }
+        let customerId = "cus_mock_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        storedBillingCustomerIdByParent[parentUid] = customerId
+        return customerId
     }
 
     func saveKids(_ kids: [Kid], familyId: String) async throws {
@@ -1576,6 +2296,11 @@ final class MockFirestoreService: FirestoreService {
         if let reversedSet = reversedHistoryEntryIdsByFamily[familyId], reversedSet.contains(entryId) {
             throw NSError(domain: "MockFirestoreService", code: 409, userInfo: [NSLocalizedDescriptionKey: "History entry already reversed."])
         }
+        if existing.type == .rewardRedeemed,
+           let submissionId = existing.submissionId,
+           storedGiftCardVaultByFamily[familyId]?.contains(where: { $0.submissionId == submissionId }) == true {
+            throw NSError(domain: "MockFirestoreService", code: 400, userInfo: [NSLocalizedDescriptionKey: "Gift card rewards cannot be reversed."])
+        }
 
         guard !kidId.isEmpty,
               var profile = storedProfiles[kidId],
@@ -1618,23 +2343,27 @@ final class MockFirestoreService: FirestoreService {
         return (storedSubmissionsByFamily[familyId] ?? []).sorted { $0.createdAt > $1.createdAt }
     }
 
-    func updateSubmissionStatus(familyId: String, submissionId: UUID, status: SubmissionStatus, rejectionReason: String?) async throws {
+    func updateSubmissionStatus(
+        familyId: String,
+        submissionId: UUID,
+        status: SubmissionStatus,
+        rejectionReason: String?,
+        giftCardFulfillment: GiftCardFulfillment?
+    ) async throws {
         guard status != .pending else { return }
         var list = storedSubmissionsByFamily[familyId] ?? []
         guard let idx = list.firstIndex(where: { $0.id == submissionId }) else { return }
 
-        var submission = list.remove(at: idx)
+        var submission = list[idx]
         submission.status = status
         submission.reviewedAt = Date()
         submission.decisionNote = rejectionReason
-        storedSubmissionsByFamily[familyId] = list
-
-        var history = storedHistoryByFamily[familyId] ?? []
 
         let now = Date()
-        var amount = 0
         let snapshot = storedFamilyData[familyId]
+        var amount = 0
         var entryIcon: String?
+        var entryNote = rejectionReason
 
         switch submission.type {
         case .chore:
@@ -1649,11 +2378,11 @@ final class MockFirestoreService: FirestoreService {
                       let choreIcon = snapshot?.chores.first(where: { $0.name == choreName })?.icon {
                 entryIcon = choreIcon
             }
+            if status == .approved {
+                entryNote = "Approved"
+            }
         case .reward:
             let cost = submission.rewardCost ?? 0
-            if status == .approved {
-                amount = try await updateKidStars(kidId: submission.kidUid, delta: -cost, familyId: familyId)
-            }
             if let rewardId = submission.rewardId,
                let rewardIcon = snapshot?.rewards.first(where: { $0.id == rewardId })?.icon {
                 entryIcon = rewardIcon
@@ -1661,7 +2390,166 @@ final class MockFirestoreService: FirestoreService {
                       let rewardIcon = snapshot?.rewards.first(where: { $0.name == rewardName })?.icon {
                 entryIcon = rewardIcon
             }
+
+            if status == .approved && submission.isGiftCardReward {
+                guard let giftCardConfig = submission.giftCardConfig else {
+                    throw NSError(domain: "MockFirestoreService", code: 422, userInfo: [NSLocalizedDescriptionKey: "Gift card configuration missing from submission."])
+                }
+                let rewardName = submission.rewardName ?? giftCardConfig.brandName
+                let faceValueMinor = giftCardConfig.displayValueMinor
+                let serviceFeeMinor = giftCardConfig.serviceFeeMinor
+                let walletChargeMinor = giftCardConfig.walletChargeMinor
+                var wallet = storedFamilyWalletByFamily[familyId] ?? FamilyWallet(currencyCode: giftCardConfig.currencyCode, availableMinor: 0)
+                if wallet.currencyCode != giftCardConfig.currencyCode {
+                    throw NSError(domain: "MockFirestoreService", code: 409, userInfo: [NSLocalizedDescriptionKey: "Gift card currency does not match the family wallet currency."])
+                }
+                guard wallet.availableMinor >= walletChargeMinor else {
+                    throw NSError(domain: "MockFirestoreService", code: 409, userInfo: [NSLocalizedDescriptionKey: "Insufficient wallet balance to fulfill this gift card."])
+                }
+                if giftCardConfig.isProviderBacked && giftCardConfig.currencyCode != GiftCardCatalog.defaultCurrencyCode {
+                    throw NSError(
+                        domain: "MockFirestoreService",
+                        code: 409,
+                        userInfo: [NSLocalizedDescriptionKey: "GiftBit gift cards currently support only CAD."]
+                    )
+                }
+
+                let fulfillment: GiftCardFulfillment
+                let providerCampaignId: String?
+                let providerRequestId: String?
+
+                if giftCardConfig.isProviderBacked {
+                    let currencyCode = giftCardConfig.currencyCode
+                    let existingOperationId = submission.id.uuidString
+                    let existingCampaignId = "giftbit-campaign-\(submission.id.uuidString.lowercased())"
+
+                    if !storedGiftBitOperationIds.contains(existingOperationId) {
+                        let availableProviderFunds = mockGiftBitAvailableFundsMinorByCurrency[currencyCode] ?? 0
+                        if availableProviderFunds < faceValueMinor {
+                            if mockGiftBitFundingShouldFail {
+                                throw NSError(
+                                    domain: "MockFirestoreService",
+                                    code: 502,
+                                    userInfo: [NSLocalizedDescriptionKey: "GiftBit funding failed."]
+                                )
+                            }
+                            let shortfall = faceValueMinor - availableProviderFunds
+                            mockGiftBitAvailableFundsMinorByCurrency[currencyCode] = availableProviderFunds + shortfall
+                        }
+
+                        if mockGiftBitOrderShouldFail {
+                            throw NSError(
+                                domain: "MockFirestoreService",
+                                code: 502,
+                                userInfo: [NSLocalizedDescriptionKey: "GiftBit order failed."]
+                            )
+                        }
+
+                        let fundsAfterTopUp = mockGiftBitAvailableFundsMinorByCurrency[currencyCode] ?? 0
+                        guard fundsAfterTopUp >= faceValueMinor else {
+                            throw NSError(
+                                domain: "MockFirestoreService",
+                                code: 409,
+                                userInfo: [NSLocalizedDescriptionKey: "GiftBit account has insufficient funds."]
+                            )
+                        }
+                        mockGiftBitAvailableFundsMinorByCurrency[currencyCode] = fundsAfterTopUp - faceValueMinor
+                        storedGiftBitOperationIds.insert(existingOperationId)
+                    }
+
+                    fulfillment = GiftCardFulfillment(
+                        claimURL: "https://testbed.giftbit.com/direct/\(submission.id.uuidString.lowercased())",
+                        note: "Ordered through GiftBit",
+                        providerMetadata: [
+                            "provider": GiftCardProvider.giftbit.rawValue,
+                            "brandCode": giftCardConfig.brandCode ?? "",
+                            "providerRequestId": existingOperationId,
+                            "providerCampaignId": existingCampaignId
+                        ]
+                    )
+                    providerCampaignId = existingCampaignId
+                    providerRequestId = existingOperationId
+                } else {
+                    let sanitizedFulfillment = giftCardFulfillment?.sanitized ?? GiftCardFulfillment()
+                    guard sanitizedFulfillment.hasUsableDelivery else {
+                        throw NSError(domain: "MockFirestoreService", code: 422, userInfo: [NSLocalizedDescriptionKey: "Gift card fulfillment details are required."])
+                    }
+                    fulfillment = sanitizedFulfillment
+                    providerCampaignId = nil
+                    providerRequestId = nil
+                }
+
+                wallet.availableMinor -= walletChargeMinor
+                wallet.updatedAt = now
+                storedFamilyWalletByFamily[familyId] = wallet
+
+                let ledgerEntry = WalletLedgerEntry(
+                    id: submission.id,
+                    type: .giftCardDebit,
+                    amountMinor: -walletChargeMinor,
+                    balanceAfterMinor: wallet.availableMinor,
+                    currencyCode: wallet.currencyCode,
+                    note: fulfillment.note.isEmpty ? (giftCardConfig.isProviderBacked ? "Ordered through GiftBit" : "Gift card delivered") : fulfillment.note,
+                    provider: giftCardConfig.provider,
+                    brandName: giftCardConfig.brandName,
+                    faceValueMinor: faceValueMinor,
+                    serviceFeeMinor: serviceFeeMinor,
+                    walletChargeMinor: walletChargeMinor,
+                    providerCampaignId: providerCampaignId,
+                    providerRequestId: providerRequestId,
+                    submissionId: submission.id,
+                    rewardId: submission.rewardId,
+                    kidId: submission.kidUid,
+                    rewardName: rewardName,
+                    createdAt: now
+                )
+                var ledger = storedWalletLedgerByFamily[familyId] ?? []
+                ledger.removeAll { $0.id == submission.id }
+                ledger.insert(ledgerEntry, at: 0)
+                storedWalletLedgerByFamily[familyId] = ledger
+
+                let vaultItem = GiftCardVaultItem(
+                    id: submission.id,
+                    kidId: submission.kidUid,
+                    familyId: familyId,
+                    rewardId: submission.rewardId,
+                    submissionId: submission.id,
+                    rewardName: rewardName,
+                    brandName: giftCardConfig.brandName,
+                    provider: giftCardConfig.provider,
+                    brandCode: giftCardConfig.brandCode,
+                    brandImageURL: giftCardConfig.brandImageURL,
+                    status: .available,
+                    maskedCode: fulfillment.maskedCode,
+                    claimURL: fulfillment.claimURL.isEmpty ? nil : fulfillment.claimURL,
+                    code: fulfillment.code.isEmpty ? nil : fulfillment.code,
+                    pin: fulfillment.pin.isEmpty ? nil : fulfillment.pin,
+                    currencyCode: giftCardConfig.currencyCode,
+                    valueMinor: faceValueMinor,
+                    serviceFeeMinor: serviceFeeMinor,
+                    walletChargeMinor: walletChargeMinor,
+                    note: fulfillment.note.isEmpty ? nil : fulfillment.note,
+                    deliveredAt: now,
+                    providerCampaignId: providerCampaignId,
+                    providerRequestId: providerRequestId,
+                    providerMetadata: fulfillment.providerMetadata
+                )
+                var vaultItems = storedGiftCardVaultByFamily[familyId] ?? []
+                vaultItems.removeAll { $0.id == submission.id }
+                vaultItems.append(vaultItem)
+                storedGiftCardVaultByFamily[familyId] = vaultItems.sorted { $0.deliveredAt > $1.deliveredAt }
+                amount = try await updateKidStars(kidId: submission.kidUid, delta: -cost, familyId: familyId)
+                entryNote = fulfillment.note.isEmpty ? (giftCardConfig.isProviderBacked ? "Ordered through GiftBit" : "Gift card delivered") : fulfillment.note
+            } else if status == .approved {
+                amount = try await updateKidStars(kidId: submission.kidUid, delta: -cost, familyId: familyId)
+                entryNote = "Reward fulfilled"
+            } else if status == .rejected {
+                entryNote = rejectionReason ?? "Parent declined"
+            }
         }
+
+        list.remove(at: idx)
+        storedSubmissionsByFamily[familyId] = list
 
         if status == .approved, submission.type == .chore, amount > 0, var profile = storedProfiles[submission.kidUid] {
             let currentLifetime = profile.lifetimeStars ?? 0
@@ -1682,8 +2570,9 @@ final class MockFirestoreService: FirestoreService {
             photoURL: submission.photoURL,
             result: status,
             decidedByUid: submission.reviewerUid,
-            note: (status == .rejected ? (rejectionReason ?? "Parent declined") : (submission.type == .reward && status == .approved ? "Reward fulfilled" : (submission.type == .chore && status == .approved ? "Approved" : nil)))
+            note: entryNote
         )
+        var history = storedHistoryByFamily[familyId] ?? []
         history.append(entry)
         storedHistoryByFamily[familyId] = history
     }
@@ -1716,5 +2605,9 @@ final class MockFirestoreService: FirestoreService {
     private func randomParentColorHex() -> String {
         let palette = ["#4F46E5", "#EF4444", "#10B981", "#F59E0B", "#3B82F6", "#8B5CF6", "#EC4899"]
         return palette.randomElement() ?? "#4F46E5"
+    }
+
+    private func storedParentColorsRemoveFamily(familyId: String) {
+        // Placeholder for parity with the Firebase-backed service.
     }
 }

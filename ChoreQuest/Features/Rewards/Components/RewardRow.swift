@@ -28,14 +28,17 @@ struct RewardRow: View {
             leadingContent
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(reward.name)
-                    .font(.headline)
-
-                if !reward.details.isEmpty {
-                    Text(reward.details)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                HStack(spacing: 8) {
+                    Text(reward.name)
+                        .font(.headline)
+                }
+                if !reward.isGiftCard {
+                    if !reward.details.isEmpty {
+                        Text(reward.details)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
                 }
 
                 rewardCost
@@ -62,25 +65,53 @@ struct RewardRow: View {
                 .font(.system(size: 24, weight: .semibold))
                 .frame(width: 46, height: 46)
                 .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+        } else if reward.isGiftCard,
+                  let imageURL = reward.giftCardBrandImageURL,
+                  let url = URL(string: imageURL) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                default:
+                    fallbackArtwork
+                }
+            }
+            .frame(width: 46, height: 46)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         } else {
-            Circle()
-                .fill(accentColor.opacity(0.3))
-                .frame(width: 46, height: 46)
-                .overlay(
-                    Text(reward.icon.isEmpty ? "🎯" : reward.icon)
-                        .font(.title2)
-                )
+            fallbackArtwork
         }
     }
 
+    private var fallbackArtwork: some View {
+        Circle()
+            .fill(accentColor.opacity(0.3))
+            .frame(width: 46, height: 46)
+            .overlay(
+                Text(reward.icon.isEmpty ? "🎯" : reward.icon)
+                    .font(.title2)
+            )
+    }
+
     private var rewardCost: some View {
-        Label("\(reward.cost) stars", systemImage: "star.circle")
-            .labelStyle(.titleAndIcon)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(Color.yellow.opacity(0.3)))
+        HStack {
+            Label("\(reward.cost) stars", systemImage: "star.circle")
+                .labelStyle(.titleAndIcon)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.yellow.opacity(0.3)))
+            if reward.isGiftCard, let value = reward.formattedGiftCardAmount {
+                Label(value, systemImage: "dollarsign.circle")
+                    .font(.caption)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.green.opacity(0.18), in: Capsule())
+            }
+        }
     }
 }
 

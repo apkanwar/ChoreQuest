@@ -15,6 +15,7 @@
 		6BC50B402E873CC90044B809 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 6BC50B3F2E873CC90044B809 /* GoogleSignIn */; };
 		6BC50B422E873CC90044B809 /* GoogleSignInSwift in Frameworks */ = {isa = PBXBuildFile; productRef = 6BC50B412E873CC90044B809 /* GoogleSignInSwift */; };
 		6BC50B442E873CE30044B809 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 6BC50B432E873CE30044B809 /* GoogleService-Info.plist */; };
+		6C25A1032FA381B400D7D11E /* StripePaymentSheet in Frameworks */ = {isa = PBXBuildFile; productRef = 6C25A1022FA381B400D7D11E /* StripePaymentSheet */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -77,6 +78,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6C25A1032FA381B400D7D11E /* StripePaymentSheet in Frameworks */,
 				6BC50B372E873BA50044B809 /* FirebaseCore in Frameworks */,
 				6BC50B352E873BA50044B809 /* FirebaseAuth in Frameworks */,
 				6BC50B422E873CC90044B809 /* GoogleSignInSwift in Frameworks */,
@@ -152,6 +154,7 @@
 				6BC50B3C2E873BA50044B809 /* FirebaseStorage */,
 				6BC50B3F2E873CC90044B809 /* GoogleSignIn */,
 				6BC50B412E873CC90044B809 /* GoogleSignInSwift */,
+				6C25A1022FA381B400D7D11E /* StripePaymentSheet */,
 			);
 			productName = ChoreQuest;
 			productReference = 6BE35C1E2E85AA7D005F15EC /* ChoreQuest.app */;
@@ -238,6 +241,7 @@
 			packageReferences = (
 				6BC50B332E873BA50044B809 /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
 				6BC50B3E2E873CC90044B809 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
+				6C25A1012FA381B400D7D11E /* XCRemoteSwiftPackageReference "stripe-ios-spm" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 6BE35C1F2E85AA7D005F15EC /* Products */;
@@ -466,7 +470,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.2;
+				MARKETING_VERSION = 0.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.rezpointinc.chorequest;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -516,7 +520,7 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.2;
+				MARKETING_VERSION = 0.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.rezpointinc.chorequest;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -698,6 +702,14 @@
 				minimumVersion = 9.0.0;
 			};
 		};
+		6C25A1012FA381B400D7D11E /* XCRemoteSwiftPackageReference "stripe-ios-spm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/stripe/stripe-ios-spm";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 25.0.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -735,6 +747,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 6BC50B3E2E873CC90044B809 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
 			productName = GoogleSignInSwift;
+		};
+		6C25A1022FA381B400D7D11E /* StripePaymentSheet */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6C25A1012FA381B400D7D11E /* XCRemoteSwiftPackageReference "stripe-ios-spm" */;
+			productName = StripePaymentSheet;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

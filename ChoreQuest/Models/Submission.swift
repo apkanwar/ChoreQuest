@@ -32,6 +32,8 @@ struct Submission: Identifiable, Hashable, Codable {
     var choreName: String?
     var rewardId: UUID?
     var rewardName: String?
+    var rewardKind: RewardKind?
+    var giftCardConfig: GiftCardConfig?
 
     /// Positive stars awarded when a chore submission is approved.
     var rewardStars: Int?
@@ -57,6 +59,8 @@ struct Submission: Identifiable, Hashable, Codable {
         choreName: String? = nil,
         rewardId: UUID? = nil,
         rewardName: String? = nil,
+        rewardKind: RewardKind? = nil,
+        giftCardConfig: GiftCardConfig? = nil,
         rewardStars: Int? = nil,
         rewardCost: Int? = nil,
         storagePath: String? = nil,
@@ -74,6 +78,8 @@ struct Submission: Identifiable, Hashable, Codable {
         self.choreName = choreName
         self.rewardId = rewardId
         self.rewardName = rewardName
+        self.rewardKind = rewardKind
+        self.giftCardConfig = giftCardConfig
         self.rewardStars = rewardStars
         self.rewardCost = rewardCost
         self.storagePath = storagePath
@@ -86,6 +92,10 @@ struct Submission: Identifiable, Hashable, Codable {
 }
 
 extension Submission {
+    var isGiftCardReward: Bool {
+        type == .reward && rewardKind == .giftCard && giftCardConfig != nil
+    }
+
     var displayTitle: String {
         switch type {
         case .chore: return choreName ?? "Chore"
@@ -130,6 +140,7 @@ extension Submission {
         kidUid: "kid-123",
         rewardId: UUID(),
         rewardName: "Movie Night",
+        rewardKind: .standard,
         rewardCost: 40
     )
 }

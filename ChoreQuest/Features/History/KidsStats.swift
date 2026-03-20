@@ -4,6 +4,7 @@ struct KidsStats: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @EnvironmentObject private var familyVM: FamilyViewModel
     @EnvironmentObject private var rewardsVM: RewardsViewModel
+    @Environment(\.openURL) private var openURL
 
     enum LeaderboardFilter: String, CaseIterable, Identifiable {
         case current
@@ -148,19 +149,7 @@ struct KidsStats: View {
                     ScrollView {
                         LazyVStack(spacing: AppSpacing.section) {
                             ForEach(rewards) { entry in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack {
-                                        Text(resolvedRewardIcon(for: entry))
-                                        Text(entry.title).font(.headline)
-                                        Spacer()
-                                        rewardAmountBadge(for: entry.amount)
-                                    }
-                                    Label(entry.timestamp.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(8)
-                                .appRowBackground()
+                                rewardHistoryRow(for: entry)
                             }
                         }
                     }
@@ -180,6 +169,46 @@ struct KidsStats: View {
         }
     }
 
+    @ViewBuilder
+    private func rewardHistoryRow(for entry: HistoryEntry) -> some View {
+        let giftCardItem = matchingGiftCard(for: entry)
+        HStack(alignment: .top, spacing: 12) {
+            rewardArtwork(for: entry, giftCardItem: giftCardItem)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top) {
+                    Text(entry.title)
+                        .font(.headline)
+                    Spacer()
+                    rewardAmountBadge(for: entry.amount)
+                }
+
+                Label(entry.timestamp.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if let giftCardItem {
+                    Label(giftCardItem.formattedValue, systemImage: "dollarsign")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 4)
+
+                    if let claimLink = giftCardItem.claimLink {
+                        Button {
+                            openURL(claimLink)
+                        } label: {
+                            Label("Claim", systemImage: "link")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .appRowBackground()
+    }
+
     private func loadHistoryIfNeeded(force: Bool = false) async {
         if isLoading && !force { return }
         await MainActor.run { isLoading = true }
@@ -188,6 +217,67 @@ struct KidsStats: View {
             self.history = entries
             self.isLoading = false
         }
+    }
+
+    @ViewBuilder
+    private func rewardArtwork(for entry: HistoryEntry, giftCardItem: GiftCardVaultItem?) -> some View {
+        if let url = rewardImageURL(for: entry, giftCardItem: giftCardItem) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                default:
+                    fallbackRewardArtwork(for: entry)
+                }
+            }
+            .frame(width: 48, height: 48)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        } else {
+            fallbackRewardArtwork(for: entry)
+        }
+    }
+
+    private func fallbackRewardArtwork(for entry: HistoryEntry) -> some View {
+        Circle()
+            .fill(Color.accentColor.opacity(0.18))
+            .frame(width: 48, height: 48)
+            .overlay(
+                Text(resolvedRewardIcon(for: entry))
+                    .font(.title3)
+            )
+    }
+
+    private func matchingGiftCard(for entry: HistoryEntry) -> GiftCardVaultItem? {
+        if let submissionId = entry.submissionId,
+           let match = session.giftCardVaultItems.first(where: { $0.submissionId == submissionId }) {
+            return match
+        }
+        if let rewardId = entry.rewardId,
+           let match = session.giftCardVaultItems.first(where: { $0.rewardId == rewardId }) {
+            return match
+        }
+        return session.giftCardVaultItems.first(where: { $0.rewardName == entry.title })
+    }
+
+    private func rewardImageURL(for entry: HistoryEntry, giftCardItem: GiftCardVaultItem?) -> URL? {
+        if let imageURL = giftCardItem?.brandImageURL,
+           let url = URL(string: imageURL) {
+            return url
+        }
+        if let rewardId = entry.rewardId,
+           let reward = rewardsVM.rewards.first(where: { $0.id == rewardId }),
+           let imageURL = reward.giftCardBrandImageURL,
+           let url = URL(string: imageURL) {
+            return url
+        }
+        if let reward = rewardsVM.rewards.first(where: { $0.name == entry.title }),
+           let imageURL = reward.giftCardBrandImageURL,
+           let url = URL(string: imageURL) {
+            return url
+        }
+        return nil
     }
 
     private func resolvedRewardIcon(for entry: HistoryEntry) -> String {
@@ -249,3 +339,4 @@ struct KidsStats: View {
         .environmentObject(rewardsVM)
 }
 #endif
+

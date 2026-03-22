@@ -20,6 +20,7 @@ struct AppRootView: View {
                 KidMainView()
             }
         }
+        .id(rootViewIdentity)
         .animation(.easeInOut, value: session.state)
         .overlay {
             if session.isProcessing {
@@ -37,12 +38,29 @@ struct AppRootView: View {
                 }
             }
         }
-        .alert(isPresented: Binding(get: { session.errorMessage != nil }, set: { _ in session.errorMessage = nil })) {
+        .alert(isPresented: Binding(get: { session.shouldPresentGlobalErrorAlert }, set: { _ in session.errorMessage = nil })) {
             Alert(
                 title: Text("Authentication Error"),
                 message: Text(session.errorMessage ?? "Unknown error"),
                 dismissButton: .default(Text("OK"))
             )
+        }
+    }
+
+    private var rootViewIdentity: String {
+        switch session.state {
+        case .loading:
+            return "loading"
+        case .unauthenticated:
+            return "unauthenticated"
+        case .profileSetup:
+            return "profileSetup"
+        case .choosingRole:
+            return "choosingRole"
+        case .parent:
+            return "parent"
+        case .kid:
+            return "kid"
         }
     }
 }

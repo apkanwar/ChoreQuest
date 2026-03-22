@@ -10,7 +10,7 @@ struct CreateFamilySheet: View {
         NavigationStack {
             Form {
                 Section("Family Name") {
-                    TextField("e.g., The Kanwar Crew", text: $familyName)
+                    TextField("McDonald", text: $familyName)
                         .textInputAutocapitalization(.words)
                 }
             }

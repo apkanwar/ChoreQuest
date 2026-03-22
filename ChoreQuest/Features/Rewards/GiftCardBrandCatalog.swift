@@ -44,6 +44,7 @@ enum GiftCardCatalog {
     static let defaultCountryCode = "CA"
     static let defaultProvider: GiftCardProvider = .giftbit
     static let supportedCurrencyCodes: Set<String> = ["CAD"]
+    static let defaultRewardAmountsMinor = [500, 1_000, 2_000]
 
     static let previewItems: [GiftCardCatalogItem] = [
         GiftCardCatalogItem(
@@ -56,7 +57,7 @@ enum GiftCardCatalog {
             currencyCode: defaultCurrencyCode,
             minValueMinor: 500,
             maxValueMinor: 10_000,
-            allowedValuesMinor: nil
+            allowedValuesMinor: defaultRewardAmountsMinor
         ),
         GiftCardCatalogItem(
             provider: defaultProvider,
@@ -68,7 +69,7 @@ enum GiftCardCatalog {
             currencyCode: defaultCurrencyCode,
             minValueMinor: 500,
             maxValueMinor: 10_000,
-            allowedValuesMinor: nil
+            allowedValuesMinor: defaultRewardAmountsMinor
         ),
         GiftCardCatalogItem(
             provider: defaultProvider,
@@ -80,7 +81,7 @@ enum GiftCardCatalog {
             currencyCode: defaultCurrencyCode,
             minValueMinor: 500,
             maxValueMinor: 10_000,
-            allowedValuesMinor: nil
+            allowedValuesMinor: defaultRewardAmountsMinor
         ),
         GiftCardCatalogItem(
             provider: defaultProvider,
@@ -92,7 +93,7 @@ enum GiftCardCatalog {
             currencyCode: defaultCurrencyCode,
             minValueMinor: 500,
             maxValueMinor: 10_000,
-            allowedValuesMinor: nil
+            allowedValuesMinor: defaultRewardAmountsMinor
         )
     ]
 
@@ -136,7 +137,7 @@ enum GiftCardCatalog {
             currencyCode: currencyCode,
             minValueMinor: 100,
             maxValueMinor: 50_000,
-            allowedValuesMinor: nil
+            allowedValuesMinor: defaultRewardAmountsMinor
         )
     }
 
@@ -228,6 +229,63 @@ struct GiftCardBrandRow: View {
             Text(item.fallbackIcon)
         }
         .frame(width: 28, height: 28)
+    }
+}
+
+struct GiftCardValueTilePicker: View {
+    let title: String
+    let valuesMinor: [Int]
+    let currencyCode: String
+    @Binding var selectedValueMinor: Int?
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(valuesMinor, id: \.self) { valueMinor in
+                    Button {
+                        selectedValueMinor = valueMinor
+                    } label: {
+                        Text(tileLabel(for: valueMinor))
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(tileBackground(isSelected: selectedValueMinor == valueMinor))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func tileLabel(for valueMinor: Int) -> String {
+        let amount = NSDecimalNumber(value: valueMinor).dividing(by: NSDecimalNumber(value: 100))
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        formatter.currencyCode = currencyCode
+        formatter.currencySymbol = ["USD", "CAD"].contains(currencyCode) ? "$" : formatter.currencySymbol
+        formatter.maximumFractionDigits = valueMinor.isMultiple(of: 100) ? 0 : 2
+        formatter.minimumFractionDigits = 0
+        return formatter.string(from: amount) ?? CurrencyFormatter.string(fromMinor: valueMinor, currencyCode: currencyCode)
+    }
+
+    @ViewBuilder
+    private func tileBackground(isSelected: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(isSelected ? Color.accentColor.opacity(0.14) : Color(.secondarySystemGroupedBackground))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(isSelected ? Color.accentColor : Color(.separator).opacity(0.35), lineWidth: isSelected ? 1.5 : 1)
+            }
     }
 }
 

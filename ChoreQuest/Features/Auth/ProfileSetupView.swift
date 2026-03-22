@@ -17,7 +17,7 @@ struct ProfileSetupView: View {
                     .padding(.horizontal)
             }
 
-            TextField("Your name", text: $displayName)
+            TextField("First Name", text: $displayName)
                 .textFieldStyle(.roundedBorder)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
@@ -37,11 +37,6 @@ struct ProfileSetupView: View {
             Spacer()
         }
         .padding()
-        .onAppear {
-            if displayName.isEmpty, let existingName = user.displayName, !existingName.isEmpty {
-                displayName = existingName
-            }
-        }
     }
 }
 
@@ -57,4 +52,3 @@ struct ProfileSetupView: View {
         )
 }
 #endif
-

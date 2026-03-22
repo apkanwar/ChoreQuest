@@ -33,6 +33,7 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .interactiveDismissDisabled(session.isProcessing)
             .onAppear {
                 syncDrafts()
                 Task {
@@ -44,6 +45,14 @@ struct SettingsView: View {
             }
             .onChange(of: session.profile) { syncDrafts() }
             .onChange(of: session.currentFamily) { syncDrafts() }
+            .onChange(of: session.state) { newState in
+                switch newState {
+                case .parent, .kid:
+                    break
+                default:
+                    dismiss()
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close", action: dismiss.callAsFunction)
@@ -59,6 +68,22 @@ struct SettingsView: View {
                     toastView
                         .transition(.move(edge: .top).combined(with: .opacity))
                         .padding()
+                }
+            }
+            .overlay {
+                if session.isProcessing {
+                    ZStack {
+                        Color.black.opacity(0.2)
+                            .ignoresSafeArea()
+                        ProgressView("Processing...")
+                            .progressViewStyle(.circular)
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 16)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(.thinMaterial)
+                            )
+                    }
                 }
             }
             .alert("Leave family?", isPresented: $showLeaveAlert) {
@@ -376,7 +401,7 @@ private extension SettingsView {
         // Build warning message based on role
         var message = "Leaving this family will remove you from all associated data."
         if session.profile?.role == .parent {
-            message += " If you are the only parent in this family, the family will be archived and all remaining wallet funds will be lost."
+            message += " If you are the only parent in this family, the family will be deleted and all remaining wallet funds will be lost."
         }
         leaveWarningMessage = message
         showLeaveAlert = true
@@ -385,7 +410,7 @@ private extension SettingsView {
     func deleteAccountTapped() {
         var message = "Deleting your account permanently removes your profile and sign-in access."
         if session.profile?.role == .parent {
-            message += " If you are the last parent in this family, the family will be archived and all remaining wallet funds will be lost."
+            message += " If you are the last parent in this family, the family will be deleted and all remaining wallet funds will be lost."
         } else if session.currentFamily != nil {
             message += " You will be removed from your family, assignments, and submissions tied to your account."
         }

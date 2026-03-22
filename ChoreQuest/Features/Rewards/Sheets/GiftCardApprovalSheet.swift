@@ -67,14 +67,14 @@ private extension GiftCardApprovalSheet {
         Section("Wallet Charge") {
             if let giftCardConfig {
                 LabeledContent(
-                    "Face Value",
+                    "Card Value",
                     value: CurrencyFormatter.string(
                         fromMinor: giftCardConfig.displayValueMinor,
                         currencyCode: giftCardConfig.currencyCode
                     )
                 )
                 LabeledContent(
-                    "\(GiftCardPricing.serviceFeeDescriptionText) Fee",
+                    "\(GiftCardPricing.serviceFeeDescriptionText)",
                     value: CurrencyFormatter.string(
                         fromMinor: giftCardConfig.serviceFeeMinor,
                         currencyCode: giftCardConfig.currencyCode

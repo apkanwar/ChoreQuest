@@ -27,16 +27,29 @@ struct ChoreQuestTests {
             #expect(nsError.code == 403)
         }
 
+        do {
+            _ = try await service.createWalletTopUpCheckoutSession(
+                familyId: family.id,
+                parentUid: parent.id,
+                packId: "invalid-pack"
+            )
+            Issue.record("Expected invalid wallet pack selection to throw.")
+        } catch {
+            let nsError = error as NSError
+            #expect(nsError.code == 422)
+        }
+
         let checkout = try await service.createWalletTopUpCheckoutSession(
             familyId: family.id,
             parentUid: parent.id,
-            amountMinor: 1_500
+            packId: WalletTopUpPack.popular.id
         )
         let pendingRecord = try await service.fetchWalletTopUpRecord(
             familyId: family.id,
             topUpId: checkout.topUpId
         )
         #expect(pendingRecord?.status == .pending)
+        #expect(pendingRecord?.amountMinor == 1_600)
 
         let toppedUp = try await service.resolveWalletTopUp(
             familyId: family.id,
@@ -47,11 +60,12 @@ struct ChoreQuestTests {
         #expect(toppedUp.status == .succeeded)
 
         let walletAfterTopUp = try await service.fetchFamilyWalletSnapshot(familyId: family.id)
-        #expect(walletAfterTopUp.wallet.availableMinor == 1_500)
+        #expect(walletAfterTopUp.wallet.availableMinor == 1_600)
         #expect(walletAfterTopUp.ledger.count == 1)
         #expect(walletAfterTopUp.ledger[0].type == .topUp)
         #expect(walletAfterTopUp.ledger[0].topUpId == checkout.topUpId)
         #expect(walletAfterTopUp.ledger[0].stripePaymentIntentId == "pi_test_topup")
+        #expect(walletAfterTopUp.ledger[0].amountMinor == 1_600)
 
         _ = try await service.resolveWalletTopUp(
             familyId: family.id,
@@ -61,7 +75,7 @@ struct ChoreQuestTests {
         )
 
         let snapshotAfterDuplicateWebhook = try await service.fetchFamilyWalletSnapshot(familyId: family.id)
-        #expect(snapshotAfterDuplicateWebhook.wallet.availableMinor == 1_500)
+        #expect(snapshotAfterDuplicateWebhook.wallet.availableMinor == 1_600)
         #expect(snapshotAfterDuplicateWebhook.ledger.count == 1)
 
         let adjusted = try await service.adjustFamilyWallet(
@@ -69,17 +83,17 @@ struct ChoreQuestTests {
             amountMinor: -500,
             note: "Manual correction"
         )
-        #expect(adjusted.availableMinor == 1_000)
+        #expect(adjusted.availableMinor == 1_100)
 
         let snapshot = try await service.fetchFamilyWalletSnapshot(familyId: family.id)
-        #expect(snapshot.wallet.availableMinor == 1_000)
+        #expect(snapshot.wallet.availableMinor == 1_100)
         #expect(snapshot.ledger.count == 2)
         #expect(snapshot.ledger[0].type == .adjustment)
         #expect(snapshot.ledger[0].amountMinor == -500)
-        #expect(snapshot.ledger[0].balanceAfterMinor == 1_000)
+        #expect(snapshot.ledger[0].balanceAfterMinor == 1_100)
         #expect(snapshot.ledger[0].note == "Manual correction")
         #expect(snapshot.ledger[1].type == .topUp)
-        #expect(snapshot.ledger[1].amountMinor == 1_500)
+        #expect(snapshot.ledger[1].amountMinor == 1_600)
 
         do {
             _ = try await service.adjustFamilyWallet(
@@ -94,7 +108,7 @@ struct ChoreQuestTests {
         }
 
         let finalSnapshot = try await service.fetchFamilyWalletSnapshot(familyId: family.id)
-        #expect(finalSnapshot.wallet.availableMinor == 1_000)
+        #expect(finalSnapshot.wallet.availableMinor == 1_100)
         #expect(finalSnapshot.ledger.count == 2)
     }
 
@@ -115,6 +129,7 @@ struct ChoreQuestTests {
 
         let walletSnapshot = try await fixture.service.fetchFamilyWalletSnapshot(familyId: fixture.family.id)
         #expect(walletSnapshot.wallet.availableMinor == 350)
+        #expect(fixture.service.mockGiftBitAvailableFunds() == 24_500)
 
         guard let debit = walletSnapshot.ledger.first(where: { $0.type == .giftCardDebit }) else {
             Issue.record("Expected a gift card debit ledger entry.")
@@ -169,6 +184,22 @@ struct ChoreQuestTests {
         #expect(history[0].result == .approved)
         #expect(history[0].note == "Ordered through GiftBit")
         #expect(history[0].submissionId == fixture.submission.id)
+    }
+
+    @Test
+    func providerBackedGiftCardUsesExistingGiftBitFundsAboveThresholdWithoutRefilling() async throws {
+        let fixture = try await GiftCardFixture.make()
+        fixture.service.configureMockGiftBit(availableFundsMinor: 12_000)
+
+        try await fixture.service.updateSubmissionStatus(
+            familyId: fixture.family.id,
+            submissionId: fixture.submission.id,
+            status: .approved,
+            rejectionReason: nil,
+            giftCardFulfillment: nil
+        )
+
+        #expect(fixture.service.mockGiftBitAvailableFunds() == 11_500)
     }
 
     @Test
@@ -305,7 +336,7 @@ struct ChoreQuestTests {
         let checkout = try await service.createWalletTopUpCheckoutSession(
             familyId: family.id,
             parentUid: parent.id,
-            amountMinor: 2_000
+            packId: WalletTopUpPack.bestValue.id
         )
         let failed = try await service.resolveWalletTopUp(
             familyId: family.id,
@@ -324,7 +355,156 @@ struct ChoreQuestTests {
     }
 
     @Test
-    func deletingLastParentArchivesFamilyAndRetainsWalletRecords() async throws {
+    func approvingMonthlyChoreSubmissionAdvancesDueDateAndRemovesSubmission() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Recurring Test", owner: parent)
+        let kidInvite = try await service.createInvite(
+            familyId: family.id,
+            role: .kid,
+            maxUses: 1
+        )
+        let kid = UserProfile(
+            id: "kid-\(UUID().uuidString)",
+            displayName: "Kid Kim"
+        )
+        _ = try await service.joinFamily(withInviteCode: kidInvite.code, user: kid)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
+        let today = calendar.startOfDay(for: Date())
+        let dueDateBase = try #require(calendar.date(byAdding: .day, value: 2, to: today))
+        let dueDate = try #require(calendar.date(bySettingHour: 12, minute: 0, second: 0, of: dueDateBase))
+        let expectedNextDueDate = try #require(calendar.date(byAdding: .month, value: 1, to: dueDate))
+
+        let chore = Chore(
+            name: "Clean Room",
+            assignedTo: [kid.id],
+            dueDate: dueDate,
+            rewardStars: 15,
+            punishmentStars: 5,
+            frequency: .monthly,
+            icon: "🧼"
+        )
+        try await service.saveChores([chore], familyId: family.id)
+
+        let submission = Submission(
+            type: .chore,
+            kidUid: kid.id,
+            choreId: chore.id,
+            choreName: chore.name,
+            rewardStars: chore.rewardStars
+        )
+        try await service.createSubmission(submission, familyId: family.id)
+
+        try await service.updateSubmissionStatus(
+            familyId: family.id,
+            submissionId: submission.id,
+            status: .approved,
+            rejectionReason: nil,
+            giftCardFulfillment: nil
+        )
+
+        let snapshot = try await service.fetchFamilySnapshot(familyId: family.id)
+        guard let updatedChore = snapshot.chores.first(where: { $0.id == chore.id }) else {
+            Issue.record("Expected approved chore to remain in the family snapshot.")
+            return
+        }
+
+        #expect(updatedChore.frequency == .monthly)
+        #expect(updatedChore.paused == false)
+        #expect(updatedChore.dueDate == expectedNextDueDate)
+
+        let submissions = try await service.fetchSubmissions(familyId: family.id)
+        #expect(submissions.isEmpty)
+
+        let kidProfile = try await service.fetchUserProfile(uid: kid.id)
+        #expect(kidProfile?.stars == 15)
+
+        let history = try await service.fetchHistory(familyId: family.id)
+        #expect(history.count == 1)
+        #expect(history[0].type == .choreCompleted)
+        #expect(history[0].submissionId == submission.id)
+    }
+
+    @Test
+    func approvingOnceChoreSubmissionRemovesKidFromAssignmentsWithoutPausingChore() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "One Time Test", owner: parent)
+        let kidInvite = try await service.createInvite(
+            familyId: family.id,
+            role: .kid,
+            maxUses: 2
+        )
+        let approvedKid = UserProfile(
+            id: "kid-a-\(UUID().uuidString)",
+            displayName: "Kid A"
+        )
+        let remainingKid = UserProfile(
+            id: "kid-b-\(UUID().uuidString)",
+            displayName: "Kid B"
+        )
+        _ = try await service.joinFamily(withInviteCode: kidInvite.code, user: approvedKid)
+        _ = try await service.joinFamily(withInviteCode: kidInvite.code, user: remainingKid)
+
+        let chore = Chore(
+            name: "Special Errand",
+            assignedTo: [approvedKid.id, remainingKid.id],
+            dueDate: Date(),
+            rewardStars: 20,
+            punishmentStars: 5,
+            frequency: .once,
+            icon: "📦"
+        )
+        try await service.saveChores([chore], familyId: family.id)
+
+        let submission = Submission(
+            type: .chore,
+            kidUid: approvedKid.id,
+            choreId: chore.id,
+            choreName: chore.name,
+            rewardStars: chore.rewardStars
+        )
+        try await service.createSubmission(submission, familyId: family.id)
+
+        try await service.updateSubmissionStatus(
+            familyId: family.id,
+            submissionId: submission.id,
+            status: .approved,
+            rejectionReason: nil,
+            giftCardFulfillment: nil
+        )
+
+        let snapshot = try await service.fetchFamilySnapshot(familyId: family.id)
+        guard let updatedChore = snapshot.chores.first(where: { $0.id == chore.id }) else {
+            Issue.record("Expected once chore to remain after approval.")
+            return
+        }
+
+        #expect(updatedChore.frequency == .once)
+        #expect(updatedChore.paused == false)
+        #expect(updatedChore.assignedTo == [remainingKid.id])
+
+        let approvedKidProfile = try await service.fetchUserProfile(uid: approvedKid.id)
+        #expect(approvedKidProfile?.stars == 20)
+
+        let submissions = try await service.fetchSubmissions(familyId: family.id)
+        #expect(submissions.isEmpty)
+    }
+
+    @Test
+    func deletingLastParentDeletesFamilyAndDetachesRemainingMembers() async throws {
         let service = MockFirestoreService.shared
         service.resetForTesting()
 
@@ -343,7 +523,7 @@ struct ChoreQuestTests {
         let checkout = try await service.createWalletTopUpCheckoutSession(
             familyId: family.id,
             parentUid: parent.id,
-            amountMinor: 2_500
+            packId: WalletTopUpPack.bestValue.id
         )
         _ = try await service.resolveWalletTopUp(
             familyId: family.id,
@@ -359,25 +539,22 @@ struct ChoreQuestTests {
 
         try await service.deleteAccountData(user: storedParent)
 
-        let walletSnapshot = try await service.fetchFamilyWalletSnapshot(familyId: family.id)
-        #expect(walletSnapshot.wallet.availableMinor == 2_500)
-        #expect(walletSnapshot.ledger.count == 1)
-        #expect(walletSnapshot.ledger[0].type == .topUp)
-        #expect(walletSnapshot.ledger[0].topUpId == checkout.topUpId)
-
         let topUpRecord = try await service.fetchWalletTopUpRecord(
             familyId: family.id,
             topUpId: checkout.topUpId
         )
-        #expect(topUpRecord?.status == .succeeded)
+        #expect(topUpRecord == nil)
 
         do {
             _ = try await service.fetchFamilySnapshot(familyId: family.id)
-            Issue.record("Expected archived family snapshots to be unavailable.")
+            Issue.record("Expected deleted family snapshots to be unavailable.")
         } catch {
             let nsError = error as NSError
-            #expect(nsError.code == 410)
+            #expect(nsError.code == 404)
         }
+
+        let deletedParent = try await service.fetchUserProfile(uid: parent.id)
+        #expect(deletedParent == nil)
 
         let detachedKid = try await service.fetchUserProfile(uid: kid.id)
         #expect(detachedKid?.familyId == nil)
@@ -462,7 +639,7 @@ private struct GiftCardFixture {
             let checkout = try await service.createWalletTopUpCheckoutSession(
                 familyId: family.id,
                 parentUid: parent.id,
-                amountMinor: walletMinor
+                packId: walletMinor >= WalletTopUpPack.bestValue.chargeAmountMinor ? WalletTopUpPack.bestValue.id : WalletTopUpPack.basic.id
             )
             _ = try await service.resolveWalletTopUp(
                 familyId: family.id,

@@ -1,6 +1,12 @@
 import Foundation
 import Combine
 import SwiftUI
+#if canImport(AuthenticationServices)
+import AuthenticationServices
+#endif
+#if canImport(GoogleSignIn)
+import GoogleSignIn
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -10,6 +16,8 @@ import StripePaymentSheet
 
 @MainActor
 final class AppSessionViewModel: ObservableObject {
+    static let signInCancelledMessage = "Sign In Cancelled"
+
     enum FlowState: Equatable {
         case loading
         case unauthenticated
@@ -43,6 +51,12 @@ final class AppSessionViewModel: ObservableObject {
     private var isProcessingOverdue = false
     private var lastChoreAssignments: [UUID: Set<String>] = [:]
     private var cachedGiftCardCatalogByCurrency: [String: [GiftCardCatalogItem]] = [:]
+    private var cachedWalletTopUpPacksByCurrency: [String: [WalletTopUpPack]] = [:]
+
+    var shouldPresentGlobalErrorAlert: Bool {
+        guard let errorMessage else { return false }
+        return errorMessage != Self.signInCancelledMessage
+    }
 
     convenience init(
         familyViewModel: FamilyViewModel,
@@ -232,17 +246,22 @@ final class AppSessionViewModel: ObservableObject {
     }
 
     func signOut() {
-        let userId = authService.currentUser?.id
-        Task { await pushService.removeCurrentToken(forUserId: userId) }
-        do {
-            try authService.signOut()
-            resetStripeCustomerCache()
-            clearFamilyData()
-            profile = nil
-            currentFamily = nil
-            state = .unauthenticated
-        } catch {
-            handle(error)
+        Task {
+            await setProcessing(true)
+            let userId = authService.currentUser?.id
+            await pushService.removeCurrentToken(forUserId: userId)
+            do {
+                try authService.signOut()
+                resetStripeCustomerCache()
+                clearFamilyData()
+                profile = nil
+                currentFamily = nil
+                deepLink = nil
+                state = .unauthenticated
+            } catch {
+                handle(error)
+            }
+            await setProcessing(false)
         }
     }
 
@@ -487,11 +506,9 @@ final class AppSessionViewModel: ObservableObject {
             await setProcessing(true)
             do {
                 try await firestoreService.leaveFamilyAndDeleteIfLastParent(user: profile)
-                // Clear local state and update profile
                 profile.familyId = nil
                 profile.role = nil
                 profile.stars = 0
-                try await firestoreService.saveUserProfile(profile)
                 await MainActor.run {
                     self.profile = profile
                     self.currentFamily = nil
@@ -512,11 +529,13 @@ final class AppSessionViewModel: ObservableObject {
         do { return try await firestoreService.fetchSubmissions(familyId: familyId) } catch { handle(error); return [] }
     }
 
-    func fetchGiftCardCatalog() async -> [GiftCardCatalogItem] {
+    func fetchGiftCardCatalog(forceRefresh: Bool = false) async -> [GiftCardCatalogItem] {
         guard let walletCurrencyCode = GiftCardCatalog.supportedCurrencyCode(from: familyWallet.currencyCode) else {
             return []
         }
-        if let cachedItems = cachedGiftCardCatalogByCurrency[walletCurrencyCode], !cachedItems.isEmpty {
+        if !forceRefresh,
+           let cachedItems = cachedGiftCardCatalogByCurrency[walletCurrencyCode],
+           !cachedItems.isEmpty {
             return cachedItems
         }
         do {
@@ -538,6 +557,36 @@ final class AppSessionViewModel: ObservableObject {
         }
     }
 
+    func fetchWalletTopUpPacks(forceRefresh: Bool = false) async -> [WalletTopUpPack] {
+        let walletCurrencyCode = familyWallet.currencyCode
+        if !forceRefresh,
+           let cachedPacks = cachedWalletTopUpPacksByCurrency[walletCurrencyCode],
+           !cachedPacks.isEmpty {
+            return cachedPacks
+        }
+
+        guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else {
+            let fallback = WalletTopUpPack.sort(WalletTopUpPack.purchaseOptions)
+            cachedWalletTopUpPacksByCurrency[walletCurrencyCode] = fallback
+            return fallback
+        }
+
+        do {
+            let fetchedPacks = try await firestoreService.fetchWalletTopUpPacks(
+                familyId: familyId,
+                parentUid: profile.id
+            )
+            let resolvedPacks = fetchedPacks.isEmpty ? WalletTopUpPack.purchaseOptions : fetchedPacks
+            let sortedPacks = WalletTopUpPack.sort(resolvedPacks)
+            cachedWalletTopUpPacksByCurrency[walletCurrencyCode] = sortedPacks
+            return sortedPacks
+        } catch {
+            let fallback = WalletTopUpPack.sort(WalletTopUpPack.purchaseOptions)
+            cachedWalletTopUpPacksByCurrency[walletCurrencyCode] = fallback
+            return fallback
+        }
+    }
+
     func approveSubmission(_ sub: Submission, giftCardFulfillment: GiftCardFulfillment? = nil) async -> Bool {
         guard let familyId = self.profile?.familyId else { return false }
         await setProcessing(true)
@@ -550,7 +599,6 @@ final class AppSessionViewModel: ObservableObject {
                 rejectionReason: nil,
                 giftCardFulfillment: giftCardFulfillment
             )
-            handleApprovedChoreSubmission(sub)
             await loadFamilyData(familyId: familyId)
             success = true
         } catch {
@@ -618,14 +666,14 @@ final class AppSessionViewModel: ObservableObject {
         )
     }
 
-    func createWalletTopUpCheckoutSession(amountMinor: Int) async throws -> WalletTopUpCheckoutSession {
+    func createWalletTopUpCheckoutSession(pack: WalletTopUpPack) async throws -> WalletTopUpCheckoutSession {
         guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else {
             throw NSError(domain: "AppSessionViewModel", code: 403, userInfo: [NSLocalizedDescriptionKey: "Only parents can fund the family wallet."])
         }
         return try await firestoreService.createWalletTopUpCheckoutSession(
             familyId: familyId,
             parentUid: profile.id,
-            amountMinor: amountMinor
+            packId: pack.id
         )
     }
 
@@ -788,7 +836,11 @@ private extension AppSessionViewModel {
             clearError()
             await loadSession(for: user)
         } catch {
-            handle(error)
+            if isAuthenticationCancellation(error) {
+                errorMessage = Self.signInCancelledMessage
+            } else {
+                handle(error)
+            }
             state = .unauthenticated
         }
         await setProcessing(false)
@@ -954,6 +1006,7 @@ private extension AppSessionViewModel {
         giftCardVaultItems = []
         lastChoreAssignments = [:]
         cachedGiftCardCatalogByCurrency = [:]
+        cachedWalletTopUpPacksByCurrency = [:]
     }
 
     func resetSessionForDeletedAccount() {
@@ -989,24 +1042,31 @@ private extension AppSessionViewModel {
         errorMessage = nil
     }
 
-    func setProcessing(_ value: Bool) async {
-        await MainActor.run { self.isProcessing = value }
+    private func isAuthenticationCancellation(_ error: Error) -> Bool {
+        if let authError = error as? AuthError, authError == .cancelled {
+            return true
+        }
+
+        #if canImport(AuthenticationServices)
+        if let authorizationError = error as? ASAuthorizationError,
+           authorizationError.code == .canceled {
+            return true
+        }
+        #endif
+
+        #if canImport(GoogleSignIn)
+        let nsError = error as NSError
+        if nsError.domain == kGIDSignInErrorDomain,
+           nsError.code == GIDSignInError.canceled.rawValue {
+            return true
+        }
+        #endif
+
+        return false
     }
 
-    private func handleApprovedChoreSubmission(_ submission: Submission) {
-        guard submission.type == .chore, let choreId = submission.choreId else { return }
-        guard let chore = choresViewModel.chores.first(where: { $0.id == choreId }) else { return }
-
-        switch chore.frequency {
-        case .once:
-            var updated = chore
-            updated.paused = true
-            choresViewModel.update(updated)
-        case .daily, .weekly, .monthly:
-            var updated = chore
-            updated.dueDate = nextDueDate(for: chore.frequency, from: chore.dueDate)
-            choresViewModel.update(updated)
-        }
+    func setProcessing(_ value: Bool) async {
+        await MainActor.run { self.isProcessing = value }
     }
 
     @MainActor
@@ -1030,32 +1090,6 @@ private extension AppSessionViewModel {
             chore.dueDate = Calendar.current.date(byAdding: .month, value: -1, to: chore.dueDate) ?? chore.dueDate
             choresViewModel.update(chore)
         }
-    }
-
-    private func nextDueDate(for frequency: Chore.Frequency, from current: Date) -> Date {
-        guard frequency != .once else { return current }
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        var candidate = current
-
-        repeat {
-            let nextValue: Date?
-            switch frequency {
-            case .daily:
-                nextValue = calendar.date(byAdding: .day, value: 1, to: candidate)
-            case .weekly:
-                nextValue = calendar.date(byAdding: .day, value: 7, to: candidate)
-            case .monthly:
-                nextValue = calendar.date(byAdding: .month, value: 1, to: candidate)
-            case .once:
-                nextValue = candidate
-            }
-
-            guard let advanced = nextValue, advanced != candidate else { return candidate }
-            candidate = advanced
-        } while calendar.startOfDay(for: candidate) <= today
-
-        return candidate
     }
 
     private func registerPushNotificationsIfNeeded() {

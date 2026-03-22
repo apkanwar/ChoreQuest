@@ -149,7 +149,7 @@ final class FirebaseAuthService: NSObject, AuthService {
                 }
             }
         } catch {
-            throw mapFirebaseError(error)
+            throw mapAuthError(error)
         }
     }
 }
@@ -160,7 +160,7 @@ private extension FirebaseAuthService {
             let result = try await operation()
             return makeUser(from: result)
         } catch {
-            throw mapFirebaseError(error)
+            throw mapAuthError(error)
         }
     }
 
@@ -202,7 +202,11 @@ private extension FirebaseAuthService {
         return hashedData.compactMap { String(format: "%02x", $0) }.joined()
     }
 
-    func mapFirebaseError(_ error: Error) -> Error {
+    func mapAuthError(_ error: Error) -> Error {
+        if isCancelledAuthError(error) {
+            return AuthError.cancelled
+        }
+
         let nsError = error as NSError
         guard nsError.domain == AuthErrorDomain, let code = AuthErrorCode(rawValue: nsError.code) else {
             return error
@@ -218,6 +222,29 @@ private extension FirebaseAuthService {
         default:
             return error
         }
+    }
+
+    func isCancelledAuthError(_ error: Error) -> Bool {
+        if let authError = error as? AuthError, authError == .cancelled {
+            return true
+        }
+
+        #if canImport(AuthenticationServices)
+        if let authorizationError = error as? ASAuthorizationError,
+           authorizationError.code == .canceled {
+            return true
+        }
+        #endif
+
+        #if canImport(GoogleSignIn)
+        let nsError = error as NSError
+        if nsError.domain == kGIDSignInErrorDomain,
+           nsError.code == GIDSignInError.canceled.rawValue {
+            return true
+        }
+        #endif
+
+        return false
     }
 }
 
@@ -239,7 +266,12 @@ private final class AppleSignInDelegate: NSObject, ASAuthorizationControllerDele
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
-        continuation?.resume(throwing: error)
+        if let authorizationError = error as? ASAuthorizationError,
+           authorizationError.code == .canceled {
+            continuation?.resume(throwing: AuthError.cancelled)
+        } else {
+            continuation?.resume(throwing: error)
+        }
         continuation = nil
     }
 

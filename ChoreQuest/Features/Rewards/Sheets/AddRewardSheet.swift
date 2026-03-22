@@ -16,10 +16,9 @@ struct AddRewardSheet: View {
     @State private var icon: String = "🎁"
     @State private var loadedGiftCardItems: [GiftCardCatalogItem] = []
     @State private var selectedGiftCardBrandId: String = GiftCardCatalog.previewItems.first?.id ?? ""
-    @State private var giftCardValueText: String = "5"
+    @State private var selectedGiftCardValueMinor: Int? = GiftCardCatalog.defaultRewardAmountsMinor.first
     @State private var isLoadingGiftCardCatalog = false
     @FocusState private var emojiFieldFocused: Bool
-    @FocusState private var giftCardValueFieldFocused: Bool
 
     private let icons = ["🎁", "🎮", "🍦", "🎟️", "📺", "📚", "🎧", "🍿"]
 
@@ -45,18 +44,15 @@ struct AddRewardSheet: View {
             .background(Color(.systemGroupedBackground))
         }
         .onChange(of: selectedGiftCardBrandId) {
-            if let selectedGiftCardBrand, giftCardValueText.isEmpty {
-                giftCardValueText = defaultGiftCardValueText(for: selectedGiftCardBrand)
+            if let selectedGiftCardBrand {
+                selectedGiftCardValueMinor = resolvedGiftCardValueSelection(
+                    for: selectedGiftCardBrand,
+                    currentValueMinor: selectedGiftCardValueMinor
+                )
             }
         }
         .onChange(of: cost) {
             cost = min(max(cost, 0), 500)
-        }
-        .onChange(of: giftCardValueText) { _, newValue in
-            let sanitized = sanitizedIntegerText(newValue)
-            if sanitized != newValue {
-                giftCardValueText = sanitized
-            }
         }
         .task(id: kind) {
             guard kind == .giftCard else { return }
@@ -85,40 +81,18 @@ private extension AddRewardSheet {
                     isLoading: isLoadingGiftCardCatalog
                 )
 
-                LabeledContent("Value") {
-                    HStack(spacing: 8) {
-                        TextField("0", text: $giftCardValueText)
-                            .multilineTextAlignment(.trailing)
-#if os(iOS)
-                            .keyboardType(.numberPad)
-#endif
-                            .focused($giftCardValueFieldFocused)
-                            .frame(width: 64)
-                        Text(selectedGiftCardBrand.currencyCode)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                if let valueMinor = validatedGiftCardValueMinor(for: selectedGiftCardBrand) {
-                    Text(
-                        CurrencyFormatter.string(
-                            fromMinor: valueMinor,
-                            currencyCode: selectedGiftCardBrand.currencyCode
-                        )
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                } else {
+                let valueOptions = giftCardValueOptions(for: selectedGiftCardBrand)
+                if valueOptions.isEmpty {
                     Text(giftCardValueValidationMessage(for: selectedGiftCardBrand))
                         .font(.caption)
                         .foregroundStyle(.orange)
-                }
-
-                if let allowedValuesMinor = selectedGiftCardBrand.allowedValuesMinor,
-                   !allowedValuesMinor.isEmpty {
-                    Text("Available values: \(formattedAllowedValues(for: selectedGiftCardBrand))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                } else {
+                    GiftCardValueTilePicker(
+                        title: "Value",
+                        valuesMinor: valueOptions,
+                        currencyCode: selectedGiftCardBrand.currencyCode,
+                        selectedValueMinor: $selectedGiftCardValueMinor
+                    )
                 }
             } else {
                 Text("No enabled gift card brands are available yet.")
@@ -229,52 +203,45 @@ private extension AddRewardSheet {
         return giftCardItems.first
     }
 
-    var giftCardDollarRange: ClosedRange<Int> {
-        guard let selectedGiftCardBrand else { return 1...500 }
-        let minimum = max(1, selectedGiftCardBrand.minValueMinor / 100)
-        let maximum = max(minimum, selectedGiftCardBrand.maxValueMinor / 100)
-        return minimum...maximum
-    }
-
-    var parsedGiftCardValueDollars: Int {
-        Int(giftCardValueText) ?? 0
-    }
-
     var canSaveGiftCard: Bool {
         guard let selectedGiftCardBrand else { return false }
         return validatedGiftCardValueMinor(for: selectedGiftCardBrand) != nil
     }
 
-    func defaultGiftCardValueText(for item: GiftCardCatalogItem) -> String {
-        String(max(1, item.minValueMinor / 100))
+    func giftCardValueOptions(for item: GiftCardCatalogItem) -> [Int] {
+        let configuredOptions = (item.allowedValuesMinor?.isEmpty == false ? item.allowedValuesMinor : GiftCardCatalog.defaultRewardAmountsMinor) ?? GiftCardCatalog.defaultRewardAmountsMinor
+        return configuredOptions
+            .filter { $0 >= item.minValueMinor && $0 <= item.maxValueMinor }
+            .sorted()
+    }
+
+    func defaultGiftCardValueMinor(for item: GiftCardCatalogItem) -> Int? {
+        giftCardValueOptions(for: item).first
+    }
+
+    func resolvedGiftCardValueSelection(for item: GiftCardCatalogItem, currentValueMinor: Int?) -> Int? {
+        let options = giftCardValueOptions(for: item)
+        guard !options.isEmpty else { return nil }
+        if let currentValueMinor, options.contains(currentValueMinor) {
+            return currentValueMinor
+        }
+        return options.first
     }
 
     func validatedGiftCardValueMinor(for item: GiftCardCatalogItem) -> Int? {
-        guard parsedGiftCardValueDollars > 0 else { return nil }
-        let valueMinor = parsedGiftCardValueDollars * 100
+        guard let valueMinor = selectedGiftCardValueMinor else { return nil }
+        let valueOptions = giftCardValueOptions(for: item)
         guard valueMinor >= item.minValueMinor, valueMinor <= item.maxValueMinor else {
             return nil
         }
-        if let allowedValuesMinor = item.allowedValuesMinor,
-           !allowedValuesMinor.isEmpty,
-           !allowedValuesMinor.contains(valueMinor) {
-            return nil
-        }
-        return valueMinor
+        return valueOptions.contains(valueMinor) ? valueMinor : nil
     }
 
     func giftCardValueValidationMessage(for item: GiftCardCatalogItem) -> String {
-        if let allowedValuesMinor = item.allowedValuesMinor,
-           !allowedValuesMinor.isEmpty {
-            return "Choose one of the available values."
+        if giftCardValueOptions(for: item).isEmpty {
+            return "No configured gift card amounts are available for this brand."
         }
-        let minimum = CurrencyFormatter.string(fromMinor: item.minValueMinor, currencyCode: item.currencyCode)
-        let maximum = CurrencyFormatter.string(fromMinor: item.maxValueMinor, currencyCode: item.currencyCode)
-        return "Enter a value between \(minimum) and \(maximum)."
-    }
-
-    func sanitizedIntegerText(_ value: String) -> String {
-        String(value.filter(\.isNumber).prefix(4))
+        return "Choose one of the available values."
     }
 
     func save() {
@@ -316,26 +283,22 @@ private extension AddRewardSheet {
         dismiss()
     }
 
-    func formattedAllowedValues(for item: GiftCardCatalogItem) -> String {
-        (item.allowedValuesMinor ?? [])
-            .sorted()
-            .map { CurrencyFormatter.string(fromMinor: $0, currencyCode: item.currencyCode) }
-            .joined(separator: ", ")
-    }
-
     @MainActor
     func loadGiftCardCatalog() async {
         guard !isLoadingGiftCardCatalog else { return }
         isLoadingGiftCardCatalog = true
         defer { isLoadingGiftCardCatalog = false }
 
-        let fetchedItems = await session.fetchGiftCardCatalog()
+        let fetchedItems = await session.fetchGiftCardCatalog(forceRefresh: true)
         loadedGiftCardItems = fetchedItems
         if !giftCardItems.contains(where: { $0.id == selectedGiftCardBrandId }) {
             selectedGiftCardBrandId = giftCardItems.first?.id ?? ""
         }
-        if let selectedGiftCardBrand, giftCardValueText.isEmpty {
-            giftCardValueText = defaultGiftCardValueText(for: selectedGiftCardBrand)
+        if let selectedGiftCardBrand {
+            selectedGiftCardValueMinor = resolvedGiftCardValueSelection(
+                for: selectedGiftCardBrand,
+                currentValueMinor: selectedGiftCardValueMinor
+            )
         }
     }
 }

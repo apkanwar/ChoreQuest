@@ -1,5 +1,9 @@
 import Foundation
 
+private let mockGiftBitReplenishThresholdMinor = 10_000
+private let mockGiftBitReplenishAmountMinor = 25_000
+private let mockGiftBitMaximumAvailableFundsMinor = 35_000
+
 protocol FirestoreService {
     func fetchUserProfile(uid: String) async throws -> UserProfile?
     func saveUserProfile(_ profile: UserProfile) async throws
@@ -12,6 +16,7 @@ protocol FirestoreService {
     func fetchFamilySnapshot(familyId: String) async throws -> FamilyDataSnapshot
     func fetchFamilyWalletSnapshot(familyId: String) async throws -> FamilyWalletSnapshot
     func fetchWalletTopUpRecord(familyId: String, topUpId: String) async throws -> WalletTopUpRecord?
+    func fetchWalletTopUpPacks(familyId: String, parentUid: String) async throws -> [WalletTopUpPack]
     func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem]
     func fetchGiftCardVaultItems(familyId: String, userId: String, role: UserRole) async throws -> [GiftCardVaultItem]
     func fetchLatestInvite(familyId: String, role: UserRole) async throws -> FamilyInvite?
@@ -22,7 +27,7 @@ protocol FirestoreService {
     func adjustFamilyWallet(familyId: String, amountMinor: Int, note: String?) async throws -> FamilyWallet
     func createWalletPaymentMethodsSession(familyId: String, parentUid: String) async throws -> WalletPaymentMethodsSession
     func createWalletPaymentMethodSetupIntent(familyId: String, parentUid: String) async throws -> WalletPaymentMethodSetupIntentSession
-    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, amountMinor: Int) async throws -> WalletTopUpCheckoutSession
+    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, packId: String) async throws -> WalletTopUpCheckoutSession
 
     func saveKids(_ kids: [Kid], familyId: String) async throws
     func saveChores(_ chores: [Chore], familyId: String) async throws
@@ -271,6 +276,35 @@ final class FirebaseFirestoreService: FirestoreService {
     func joinFamily(withInviteCode code: String, user profile: UserProfile) async throws -> (family: Family, role: UserRole) {
         let normalizedCode = code.uppercased()
 
+#if canImport(FirebaseFunctions)
+        let callable = functions.httpsCallable("joinFamilyWithInvite")
+        let result = try await callable.call([
+            "code": normalizedCode,
+        ])
+
+        guard
+            let data = result.data as? [String: Any],
+            let familyId = data["familyId"] as? String,
+            let roleRaw = data["role"] as? String,
+            let role = UserRole(rawValue: roleRaw)
+        else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid join family response."]
+            )
+        }
+
+        let family = Family(
+            id: familyId,
+            name: data["familyName"] as? String ?? "",
+            ownerId: data["ownerId"] as? String ?? "",
+            inviteCode: data["inviteCode"] as? String ?? "",
+            members: data["members"] as? [String] ?? [],
+            state: (data["state"] as? String).flatMap(FamilyState.init(rawValue:)) ?? .active
+        )
+        return (family, role)
+#else
         // Try collectionGroup first, then fallback to per-family scanning.
         var inviteDoc: QueryDocumentSnapshot?
         var inviteReadError: Error?
@@ -382,6 +416,7 @@ final class FirebaseFirestoreService: FirestoreService {
         }
 
         return (family, role)
+#endif
     }
 
     func fetchFamilySnapshot(familyId: String) async throws -> FamilyDataSnapshot {
@@ -426,6 +461,29 @@ final class FirebaseFirestoreService: FirestoreService {
         let snapshot = try await familyRef.collection(Collection.walletTopUps).document(topUpId).getDocument()
         guard let data = snapshot.data() else { return nil }
         return decodeWalletTopUpRecord(id: snapshot.documentID, data: data)
+    }
+
+    func fetchWalletTopUpPacks(familyId: String, parentUid: String) async throws -> [WalletTopUpPack] {
+#if canImport(FirebaseFunctions)
+        let callable = functions.httpsCallable("fetchWalletTopUpPacks")
+        let result = try await callable.call([
+            "familyId": familyId,
+            "parentUid": parentUid,
+        ])
+        guard
+            let data = result.data as? [String: Any],
+            let rawItems = data["items"] as? [[String: Any]]
+        else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid wallet packs response."]
+            )
+        }
+        return WalletTopUpPack.sort(rawItems.compactMap(decodeWalletTopUpPack))
+#else
+        return WalletTopUpPack.purchaseOptions
+#endif
     }
 
     func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem] {
@@ -520,6 +578,17 @@ final class FirebaseFirestoreService: FirestoreService {
     }
 
     func leaveFamilyAndDeleteIfLastParent(user profile: UserProfile) async throws {
+#if canImport(FirebaseFunctions)
+        guard let familyId = profile.familyId else { return }
+        let callable = functions.httpsCallable("leaveFamilyAndDeleteIfLastParent")
+        let result = try await callable.call([:])
+        let familyDeleted = (result.data as? [String: Any])?["familyDeleted"] as? Bool ?? false
+        if familyDeleted {
+            storedParentColorsRemoveFamily(familyId: familyId)
+        } else if profile.role == .parent {
+            storedParentColorsRemoveMember(familyId: familyId, parentUid: profile.id)
+        }
+#else
         guard let familyId = profile.familyId else { return }
         let familyRef = db.collection(Collection.families).document(familyId)
         let members = try await fetchFamilyProfiles(familyId: familyId)
@@ -568,9 +637,26 @@ final class FirebaseFirestoreService: FirestoreService {
             "stars": 0,
             "updatedAt": FieldValue.serverTimestamp()
         ], merge: true)
+#endif
     }
 
     func deleteAccountData(user profile: UserProfile) async throws {
+#if canImport(FirebaseFunctions)
+        if let familyId = profile.familyId, profile.role == .parent {
+            let callable = functions.httpsCallable("deleteAccountData")
+            let result = try await callable.call([:])
+            let familyDeleted = (result.data as? [String: Any])?["familyDeleted"] as? Bool ?? false
+            if familyDeleted {
+                storedParentColorsRemoveFamily(familyId: familyId)
+            } else {
+                storedParentColorsRemoveMember(familyId: familyId, parentUid: profile.id)
+            }
+            return
+        }
+
+        let callable = functions.httpsCallable("deleteAccountData")
+        _ = try await callable.call([:])
+#else
         guard let familyId = profile.familyId else {
             try await db.collection(Collection.users).document(profile.id).delete()
             return
@@ -654,6 +740,7 @@ final class FirebaseFirestoreService: FirestoreService {
         }
 
         try await db.collection(Collection.users).document(profile.id).delete()
+#endif
     }
 
     func updateFamilyName(familyId: String, name: String) async throws {
@@ -748,13 +835,13 @@ final class FirebaseFirestoreService: FirestoreService {
 #endif
     }
 
-    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, amountMinor: Int) async throws -> WalletTopUpCheckoutSession {
+    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, packId: String) async throws -> WalletTopUpCheckoutSession {
 #if canImport(FirebaseFunctions)
         let callable = functions.httpsCallable("createWalletTopUpCheckoutSession")
         let result = try await callable.call([
             "familyId": familyId,
             "parentUid": parentUid,
-            "amountMinor": amountMinor,
+            "packId": packId,
         ])
         guard let data = result.data as? [String: Any] else {
             throw NSError(
@@ -1507,6 +1594,28 @@ final class FirebaseFirestoreService: FirestoreService {
         )
     }
 
+    private func decodeWalletTopUpPack(_ data: [String: Any]) -> WalletTopUpPack? {
+        let id = data["id"] as? String ?? data["productId"] as? String ?? ""
+        let title = data["title"] as? String ?? data["name"] as? String ?? ""
+        let productDescription = data["productDescription"] as? String ?? data["description"] as? String
+        let chargeAmountMinor = data["chargeAmountMinor"] as? Int ?? data["amountMinor"] as? Int ?? 0
+        let bonusAmountMinor = data["bonusAmountMinor"] as? Int ?? 0
+        let badge = data["badge"] as? String
+        let sortOrder = data["sortOrder"] as? Int ?? Int.max
+        guard !id.isEmpty, !title.isEmpty, chargeAmountMinor > 0 else {
+            return nil
+        }
+        return WalletTopUpPack(
+            id: id,
+            title: title,
+            productDescription: productDescription,
+            chargeAmountMinor: chargeAmountMinor,
+            bonusAmountMinor: max(0, bonusAmountMinor),
+            badge: badge,
+            sortOrder: sortOrder
+        )
+    }
+
     private func decodeGiftCardVaultItem(id: String, data: [String: Any]) throws -> GiftCardVaultItem {
         let deliveredAt = (data["deliveredAt"] as? Timestamp)?.dateValue() ?? Date()
         let rewardName = data["rewardName"] as? String ?? "Gift Card"
@@ -1628,6 +1737,10 @@ final class MockFirestoreService: FirestoreService {
         if let orderShouldFail {
             mockGiftBitOrderShouldFail = orderShouldFail
         }
+    }
+
+    func mockGiftBitAvailableFunds(currencyCode: String = GiftCardCatalog.defaultCurrencyCode) -> Int {
+        mockGiftBitAvailableFundsMinorByCurrency[currencyCode] ?? 0
     }
 
     func fetchUserProfile(uid: String) async throws -> UserProfile? {
@@ -1763,53 +1876,31 @@ final class MockFirestoreService: FirestoreService {
         guard let familyId = profile.familyId else { return }
         let members = storedProfiles.values.filter { $0.familyId == familyId }
         let parentIds = members.filter { $0.role == .parent }.map(\.id)
-        let parentCount = parentIds.count
+        let remainingParentIds = parentIds.filter { $0 != profile.id }
         let leavingRole = profile.role ?? storedProfiles[profile.id]?.role
 
-        if leavingRole == .kid {
-            if var family = storedFamilies[familyId] {
-                family.members.removeAll { $0 == profile.id }
-                storedFamilies[familyId] = family
-                if var snapshot = storedFamilyData[familyId] {
-                    snapshot.family = family
-                    storedFamilyData[familyId] = snapshot
-                }
+        if leavingRole == .parent && remainingParentIds.isEmpty {
+            let memberIds = members.map(\.id)
+            for memberId in memberIds {
+                clearStoredMembership(for: memberId)
             }
-            if var updated = storedProfiles[profile.id] {
-                updated.familyId = nil
-                updated.role = nil
-                updated.stars = 0
-                storedProfiles[profile.id] = updated
-            }
+            deleteStoredFamily(familyId: familyId)
             return
         }
 
-        if leavingRole == .parent && parentCount <= 1 {
-            archiveFamily(familyId: familyId)
-            return
-        } else {
-            if var family = storedFamilies[familyId] {
-                family.members.removeAll { $0 == profile.id }
-                storedFamilies[familyId] = family
-                if var snapshot = storedFamilyData[familyId] {
-                    snapshot.family = family
-                    storedFamilyData[familyId] = snapshot
-                }
-            }
-        }
-
-        if var updated = storedProfiles[profile.id] {
-            updated.familyId = nil
-            updated.role = nil
-            updated.stars = 0
-            storedProfiles[profile.id] = updated
-        }
-        storedBillingCustomerIdByParent.removeValue(forKey: profile.id)
+        removeUserFromStoredFamilyContent(familyId: familyId, userId: profile.id)
+        removeUserFromStoredFamilyMembership(
+            familyId: familyId,
+            userId: profile.id,
+            replacementOwnerId: leavingRole == .parent ? remainingParentIds.first : nil
+        )
+        clearStoredMembership(for: profile.id)
     }
 
     func deleteAccountData(user profile: UserProfile) async throws {
         guard let familyId = profile.familyId else {
             storedProfiles.removeValue(forKey: profile.id)
+            storedBillingCustomerIdByParent.removeValue(forKey: profile.id)
             return
         }
 
@@ -1820,86 +1911,22 @@ final class MockFirestoreService: FirestoreService {
         let shouldDeleteFamily = isParentMember && remainingParents.isEmpty
 
         if shouldDeleteFamily {
-            archiveFamily(familyId: familyId)
+            let remainingMemberIds = members.map(\.id).filter { $0 != profile.id }
+            for memberId in remainingMemberIds {
+                clearStoredMembership(for: memberId)
+            }
+            deleteStoredFamily(familyId: familyId)
             storedProfiles.removeValue(forKey: profile.id)
             storedBillingCustomerIdByParent.removeValue(forKey: profile.id)
             return
         }
 
-        if var family = storedFamilies[familyId] {
-            family.members.removeAll { $0 == profile.id }
-            storedFamilies[familyId] = family
-            if var snapshot = storedFamilyData[familyId] {
-                snapshot.family = family
-                storedFamilyData[familyId] = snapshot
-            }
-        }
-
-        if !remainingParents.isEmpty, var family = storedFamilies[familyId], family.ownerId == profile.id {
-            family.ownerId = remainingParents[0]
-            storedFamilies[familyId] = family
-            if var snapshot = storedFamilyData[familyId] {
-                snapshot.family = family
-                storedFamilyData[familyId] = snapshot
-            }
-        }
-
-        if var snapshot = storedFamilyData[familyId] {
-            snapshot.kids.removeAll { $0.id == profile.id }
-            snapshot.chores = snapshot.chores.map { chore in
-                var updated = chore
-                updated.assignedTo = chore.assignedTo.filter { $0 != profile.id }
-                return updated
-            }
-            storedFamilyData[familyId] = snapshot
-        }
-
-        if var submissions = storedSubmissionsByFamily[familyId] {
-            submissions.removeAll { $0.kidUid == profile.id }
-            submissions = submissions.map { submission in
-                guard submission.reviewerUid == profile.id else { return submission }
-                var updated = submission
-                updated.reviewerUid = nil
-                return updated
-            }
-            storedSubmissionsByFamily[familyId] = submissions
-        }
-
-        if var history = storedHistoryByFamily[familyId] {
-            history.removeAll { entry in
-                entry.kidId == profile.id
-            }
-            history = history.map { entry in
-                let decidedUid = entry.decidedByUid == profile.id ? nil : entry.decidedByUid
-                let reversedUid = entry.reversedByUid == profile.id ? nil : entry.reversedByUid
-                if decidedUid == entry.decidedByUid && reversedUid == entry.reversedByUid {
-                    return entry
-                }
-                return HistoryEntry(
-                    id: entry.id,
-                    type: entry.type,
-                    kidId: entry.kidId,
-                    title: entry.title,
-                    icon: entry.icon,
-                    amount: entry.amount,
-                    timestamp: entry.timestamp,
-                    submissionId: entry.submissionId,
-                    photoURL: entry.photoURL,
-                    result: entry.result,
-                    decidedByUid: decidedUid,
-                    note: entry.note,
-                    reversedAt: entry.reversedAt,
-                    reversedByUid: reversedUid
-                )
-            }
-            storedHistoryByFamily[familyId] = history
-        }
-
-        if var giftCards = storedGiftCardVaultByFamily[familyId] {
-            giftCards.removeAll { $0.kidId == profile.id }
-            storedGiftCardVaultByFamily[familyId] = giftCards
-        }
-
+        removeUserFromStoredFamilyContent(familyId: familyId, userId: profile.id)
+        removeUserFromStoredFamilyMembership(
+            familyId: familyId,
+            userId: profile.id,
+            replacementOwnerId: profile.role == .parent ? remainingParents.first : nil
+        )
         storedProfiles.removeValue(forKey: profile.id)
         storedBillingCustomerIdByParent.removeValue(forKey: profile.id)
     }
@@ -1954,6 +1981,11 @@ final class MockFirestoreService: FirestoreService {
         storedWalletTopUpsByFamily[familyId]?[topUpId]
     }
 
+    func fetchWalletTopUpPacks(familyId: String, parentUid: String) async throws -> [WalletTopUpPack] {
+        _ = try ensureBillingCustomerId(familyId: familyId, parentUid: parentUid)
+        return WalletTopUpPack.sort(WalletTopUpPack.purchaseOptions)
+    }
+
     func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem] {
         storedGiftCardCatalogItems
     }
@@ -1991,29 +2023,105 @@ final class MockFirestoreService: FirestoreService {
         return isOwner ? .parent : nil
     }
 
-    private func archiveFamily(familyId: String) {
-        if var family = storedFamilies[familyId] {
-            let memberIds = family.members
-            family.members = []
-            family.state = .archived
-            storedFamilies[familyId] = family
+    private func clearStoredMembership(for userId: String) {
+        guard var memberProfile = storedProfiles[userId] else { return }
+        memberProfile.familyId = nil
+        memberProfile.role = nil
+        if memberProfile.stars != nil {
+            memberProfile.stars = 0
+        }
+        storedProfiles[userId] = memberProfile
+    }
 
-            if var snapshot = storedFamilyData[familyId] {
-                snapshot.family = family
-                storedFamilyData[familyId] = snapshot
-            }
+    private func removeUserFromStoredFamilyMembership(
+        familyId: String,
+        userId: String,
+        replacementOwnerId: String?
+    ) {
+        guard var family = storedFamilies[familyId] else { return }
+        family.members.removeAll { $0 == userId }
+        if family.ownerId == userId, let replacementOwnerId {
+            family.ownerId = replacementOwnerId
+        }
+        storedFamilies[familyId] = family
+        if var snapshot = storedFamilyData[familyId] {
+            snapshot.family = family
+            snapshot.kids.removeAll { $0.id == userId }
+            snapshot.parents.removeAll { $0.id == userId }
+            storedFamilyData[familyId] = snapshot
+        }
+    }
 
-            for memberId in memberIds {
-                guard var memberProfile = storedProfiles[memberId] else { continue }
-                memberProfile.familyId = nil
-                memberProfile.role = nil
-                if memberProfile.stars != nil {
-                    memberProfile.stars = 0
-                }
-                storedProfiles[memberId] = memberProfile
+    private func removeUserFromStoredFamilyContent(familyId: String, userId: String) {
+        if var snapshot = storedFamilyData[familyId] {
+            snapshot.kids.removeAll { $0.id == userId }
+            snapshot.parents.removeAll { $0.id == userId }
+            snapshot.chores = snapshot.chores.map { chore in
+                var updated = chore
+                updated.assignedTo = chore.assignedTo.filter { $0 != userId }
+                return updated
             }
+            storedFamilyData[familyId] = snapshot
         }
 
+        if var submissions = storedSubmissionsByFamily[familyId] {
+            submissions.removeAll { $0.kidUid == userId }
+            submissions = submissions.map { submission in
+                guard submission.reviewerUid == userId else { return submission }
+                var updated = submission
+                updated.reviewerUid = nil
+                return updated
+            }
+            storedSubmissionsByFamily[familyId] = submissions
+        }
+
+        if var history = storedHistoryByFamily[familyId] {
+            history.removeAll { entry in
+                entry.kidId == userId
+            }
+            history = history.map { entry in
+                let decidedUid = entry.decidedByUid == userId ? nil : entry.decidedByUid
+                let reversedUid = entry.reversedByUid == userId ? nil : entry.reversedByUid
+                if decidedUid == entry.decidedByUid && reversedUid == entry.reversedByUid {
+                    return entry
+                }
+                return HistoryEntry(
+                    id: entry.id,
+                    type: entry.type,
+                    kidId: entry.kidId,
+                    title: entry.title,
+                    icon: entry.icon,
+                    amount: entry.amount,
+                    timestamp: entry.timestamp,
+                    submissionId: entry.submissionId,
+                    photoURL: entry.photoURL,
+                    result: entry.result,
+                    decidedByUid: decidedUid,
+                    note: entry.note,
+                    reversedAt: entry.reversedAt,
+                    reversedByUid: reversedUid
+                )
+            }
+            storedHistoryByFamily[familyId] = history
+        }
+
+        if var giftCards = storedGiftCardVaultByFamily[familyId] {
+            giftCards.removeAll { $0.kidId == userId }
+            storedGiftCardVaultByFamily[familyId] = giftCards
+        }
+    }
+
+    private func deleteStoredFamily(familyId: String) {
+        storedFamilies.removeValue(forKey: familyId)
+        storedFamilyData.removeValue(forKey: familyId)
+        storedSubmissionsByFamily.removeValue(forKey: familyId)
+        storedHistoryByFamily.removeValue(forKey: familyId)
+        storedFamilyWalletByFamily.removeValue(forKey: familyId)
+        storedWalletLedgerByFamily.removeValue(forKey: familyId)
+        storedWalletTopUpsByFamily.removeValue(forKey: familyId)
+        storedGiftCardVaultByFamily.removeValue(forKey: familyId)
+        reversedHistoryEntryIdsByFamily.removeValue(forKey: familyId)
+        recordedChoreNotifications.removeAll { $0.familyId == familyId }
         storedInvitesByCode = storedInvitesByCode.filter { $0.value.familyId != familyId }
         storedParentColorsRemoveFamily(familyId: familyId)
     }
@@ -2087,12 +2195,12 @@ final class MockFirestoreService: FirestoreService {
         )
     }
 
-    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, amountMinor: Int) async throws -> WalletTopUpCheckoutSession {
-        guard amountMinor > 0 else {
+    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, packId: String) async throws -> WalletTopUpCheckoutSession {
+        guard let pack = WalletTopUpPack.purchaseOptions.first(where: { $0.id == packId }) else {
             throw NSError(
                 domain: "MockFirestoreService",
                 code: 422,
-                userInfo: [NSLocalizedDescriptionKey: "Wallet top-up amount must be greater than zero."]
+                userInfo: [NSLocalizedDescriptionKey: "Select a valid wallet pack."]
             )
         }
         let customerId = try ensureBillingCustomerId(familyId: familyId, parentUid: parentUid)
@@ -2112,7 +2220,7 @@ final class MockFirestoreService: FirestoreService {
             id: topUpId,
             familyId: familyId,
             parentUid: parentUid,
-            amountMinor: amountMinor,
+            amountMinor: pack.creditAmountMinor,
             currencyCode: wallet.currencyCode,
             status: .pending,
             stripePaymentIntentId: paymentIntentId,
@@ -2163,13 +2271,17 @@ final class MockFirestoreService: FirestoreService {
             wallet.updatedAt = Date()
             storedFamilyWalletByFamily[familyId] = wallet
 
+            let packNote = WalletTopUpPack.purchaseOptions
+                .first(where: { $0.creditAmountMinor == record.amountMinor })?
+                .activityNote(currencyCode: record.currencyCode) ?? "Stripe top-up"
+
             let entry = WalletLedgerEntry(
                 id: UUID(uuidString: record.id) ?? UUID(),
                 type: .topUp,
                 amountMinor: record.amountMinor,
                 balanceAfterMinor: wallet.availableMinor,
                 currencyCode: record.currencyCode,
-                note: "Stripe top-up",
+                note: packNote,
                 topUpId: record.id,
                 stripePaymentIntentId: record.stripePaymentIntentId,
                 createdAt: Date(),
@@ -2369,6 +2481,14 @@ final class MockFirestoreService: FirestoreService {
         case .chore:
             let stars = submission.rewardStars ?? 0
             if status == .approved {
+                if let choreId = submission.choreId {
+                    advanceStoredApprovedChore(
+                        familyId: familyId,
+                        choreId: choreId,
+                        approvedKidId: submission.kidUid,
+                        asOf: now
+                    )
+                }
                 amount = try await updateKidStars(kidId: submission.kidUid, delta: stars, familyId: familyId)
             }
             if let choreId = submission.choreId,
@@ -2425,7 +2545,7 @@ final class MockFirestoreService: FirestoreService {
 
                     if !storedGiftBitOperationIds.contains(existingOperationId) {
                         let availableProviderFunds = mockGiftBitAvailableFundsMinorByCurrency[currencyCode] ?? 0
-                        if availableProviderFunds < faceValueMinor {
+                        if availableProviderFunds < mockGiftBitReplenishThresholdMinor {
                             if mockGiftBitFundingShouldFail {
                                 throw NSError(
                                     domain: "MockFirestoreService",
@@ -2433,8 +2553,11 @@ final class MockFirestoreService: FirestoreService {
                                     userInfo: [NSLocalizedDescriptionKey: "GiftBit funding failed."]
                                 )
                             }
-                            let shortfall = faceValueMinor - availableProviderFunds
-                            mockGiftBitAvailableFundsMinorByCurrency[currencyCode] = availableProviderFunds + shortfall
+                            let replenishedFunds = min(
+                                mockGiftBitMaximumAvailableFundsMinor,
+                                availableProviderFunds + mockGiftBitReplenishAmountMinor
+                            )
+                            mockGiftBitAvailableFundsMinorByCurrency[currencyCode] = replenishedFunds
                         }
 
                         if mockGiftBitOrderShouldFail {
@@ -2605,6 +2728,63 @@ final class MockFirestoreService: FirestoreService {
     private func randomParentColorHex() -> String {
         let palette = ["#4F46E5", "#EF4444", "#10B981", "#F59E0B", "#3B82F6", "#8B5CF6", "#EC4899"]
         return palette.randomElement() ?? "#4F46E5"
+    }
+
+    private func advanceStoredApprovedChore(
+        familyId: String,
+        choreId: UUID,
+        approvedKidId: String,
+        asOf now: Date
+    ) {
+        guard var snapshot = storedFamilyData[familyId],
+              let index = snapshot.chores.firstIndex(where: { $0.id == choreId }) else {
+            return
+        }
+
+        var chore = snapshot.chores[index]
+        switch chore.frequency {
+        case .once:
+            chore.assignedTo.removeAll { $0 == approvedKidId }
+            chore.paused = false
+        case .daily, .weekly, .monthly:
+            chore.dueDate = nextStoredDueDate(for: chore.frequency, from: chore.dueDate, asOf: now)
+            chore.paused = false
+        }
+
+        snapshot.chores[index] = chore
+        storedFamilyData[familyId] = snapshot
+    }
+
+    private func nextStoredDueDate(for frequency: Chore.Frequency, from current: Date, asOf now: Date) -> Date {
+        guard frequency != .once else { return current }
+
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        var candidate = current
+
+        func advance(_ value: Date) -> Date {
+            switch frequency {
+            case .daily:
+                return calendar.date(byAdding: .day, value: 1, to: value) ?? value
+            case .weekly:
+                return calendar.date(byAdding: .day, value: 7, to: value) ?? value
+            case .monthly:
+                return calendar.date(byAdding: .month, value: 1, to: value) ?? value
+            case .once:
+                return value
+            }
+        }
+
+        candidate = advance(candidate)
+        guard candidate != current else { return current }
+
+        while calendar.startOfDay(for: candidate) <= today {
+            let advanced = advance(candidate)
+            guard advanced != candidate else { return candidate }
+            candidate = advanced
+        }
+
+        return candidate
     }
 
     private func storedParentColorsRemoveFamily(familyId: String) {

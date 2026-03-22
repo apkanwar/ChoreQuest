@@ -1,12 +1,12 @@
 import Foundation
 
 enum GiftCardPricing {
-    static let flatServiceFeeMinor = 100
+    static let flatServiceFeeMinor = 30
     static let serviceFeeBasisPoints = 1000
 
     static var serviceFeeDescriptionText: String {
         let flatFeeAmount = CurrencyFormatter.amountString(fromMinor: flatServiceFeeMinor)
-        return "$\(flatFeeAmount) + \(serviceFeeBasisPoints / 100)%"
+        return "Transaction Fee: $\(flatFeeAmount) + \(serviceFeeBasisPoints / 100)%"
     }
 
     static func serviceFeeMinor(forFaceValueMinor faceValueMinor: Int) -> Int {

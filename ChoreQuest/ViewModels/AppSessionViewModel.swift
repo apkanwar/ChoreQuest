@@ -51,7 +51,6 @@ final class AppSessionViewModel: ObservableObject {
     private var isProcessingOverdue = false
     private var lastChoreAssignments: [UUID: Set<String>] = [:]
     private var cachedGiftCardCatalogByCurrency: [String: [GiftCardCatalogItem]] = [:]
-    private var cachedWalletTopUpPacksByCurrency: [String: [WalletTopUpPack]] = [:]
 
     var shouldPresentGlobalErrorAlert: Bool {
         guard let errorMessage else { return false }
@@ -557,36 +556,6 @@ final class AppSessionViewModel: ObservableObject {
         }
     }
 
-    func fetchWalletTopUpPacks(forceRefresh: Bool = false) async -> [WalletTopUpPack] {
-        let walletCurrencyCode = familyWallet.currencyCode
-        if !forceRefresh,
-           let cachedPacks = cachedWalletTopUpPacksByCurrency[walletCurrencyCode],
-           !cachedPacks.isEmpty {
-            return cachedPacks
-        }
-
-        guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else {
-            let fallback = WalletTopUpPack.sort(WalletTopUpPack.purchaseOptions)
-            cachedWalletTopUpPacksByCurrency[walletCurrencyCode] = fallback
-            return fallback
-        }
-
-        do {
-            let fetchedPacks = try await firestoreService.fetchWalletTopUpPacks(
-                familyId: familyId,
-                parentUid: profile.id
-            )
-            let resolvedPacks = fetchedPacks.isEmpty ? WalletTopUpPack.purchaseOptions : fetchedPacks
-            let sortedPacks = WalletTopUpPack.sort(resolvedPacks)
-            cachedWalletTopUpPacksByCurrency[walletCurrencyCode] = sortedPacks
-            return sortedPacks
-        } catch {
-            let fallback = WalletTopUpPack.sort(WalletTopUpPack.purchaseOptions)
-            cachedWalletTopUpPacksByCurrency[walletCurrencyCode] = fallback
-            return fallback
-        }
-    }
-
     func approveSubmission(_ sub: Submission, giftCardFulfillment: GiftCardFulfillment? = nil) async -> Bool {
         guard let familyId = self.profile?.familyId else { return false }
         await setProcessing(true)
@@ -666,14 +635,14 @@ final class AppSessionViewModel: ObservableObject {
         )
     }
 
-    func createWalletTopUpCheckoutSession(pack: WalletTopUpPack) async throws -> WalletTopUpCheckoutSession {
+    func createWalletTopUpCheckoutSession(amountMinor: Int) async throws -> WalletTopUpCheckoutSession {
         guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else {
             throw NSError(domain: "AppSessionViewModel", code: 403, userInfo: [NSLocalizedDescriptionKey: "Only parents can fund the family wallet."])
         }
         return try await firestoreService.createWalletTopUpCheckoutSession(
             familyId: familyId,
             parentUid: profile.id,
-            packId: pack.id
+            amountMinor: amountMinor
         )
     }
 
@@ -1006,7 +975,6 @@ private extension AppSessionViewModel {
         giftCardVaultItems = []
         lastChoreAssignments = [:]
         cachedGiftCardCatalogByCurrency = [:]
-        cachedWalletTopUpPacksByCurrency = [:]
     }
 
     func resetSessionForDeletedAccount() {

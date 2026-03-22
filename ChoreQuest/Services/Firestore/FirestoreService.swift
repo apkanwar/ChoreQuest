@@ -16,7 +16,6 @@ protocol FirestoreService {
     func fetchFamilySnapshot(familyId: String) async throws -> FamilyDataSnapshot
     func fetchFamilyWalletSnapshot(familyId: String) async throws -> FamilyWalletSnapshot
     func fetchWalletTopUpRecord(familyId: String, topUpId: String) async throws -> WalletTopUpRecord?
-    func fetchWalletTopUpPacks(familyId: String, parentUid: String) async throws -> [WalletTopUpPack]
     func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem]
     func fetchGiftCardVaultItems(familyId: String, userId: String, role: UserRole) async throws -> [GiftCardVaultItem]
     func fetchLatestInvite(familyId: String, role: UserRole) async throws -> FamilyInvite?
@@ -27,7 +26,7 @@ protocol FirestoreService {
     func adjustFamilyWallet(familyId: String, amountMinor: Int, note: String?) async throws -> FamilyWallet
     func createWalletPaymentMethodsSession(familyId: String, parentUid: String) async throws -> WalletPaymentMethodsSession
     func createWalletPaymentMethodSetupIntent(familyId: String, parentUid: String) async throws -> WalletPaymentMethodSetupIntentSession
-    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, packId: String) async throws -> WalletTopUpCheckoutSession
+    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, amountMinor: Int) async throws -> WalletTopUpCheckoutSession
 
     func saveKids(_ kids: [Kid], familyId: String) async throws
     func saveChores(_ chores: [Chore], familyId: String) async throws
@@ -463,29 +462,6 @@ final class FirebaseFirestoreService: FirestoreService {
         return decodeWalletTopUpRecord(id: snapshot.documentID, data: data)
     }
 
-    func fetchWalletTopUpPacks(familyId: String, parentUid: String) async throws -> [WalletTopUpPack] {
-#if canImport(FirebaseFunctions)
-        let callable = functions.httpsCallable("fetchWalletTopUpPacks")
-        let result = try await callable.call([
-            "familyId": familyId,
-            "parentUid": parentUid,
-        ])
-        guard
-            let data = result.data as? [String: Any],
-            let rawItems = data["items"] as? [[String: Any]]
-        else {
-            throw NSError(
-                domain: "FirebaseFirestoreService",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "Invalid wallet packs response."]
-            )
-        }
-        return WalletTopUpPack.sort(rawItems.compactMap(decodeWalletTopUpPack))
-#else
-        return WalletTopUpPack.purchaseOptions
-#endif
-    }
-
     func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem] {
 #if canImport(FirebaseFunctions)
         let callable = functions.httpsCallable("fetchGiftCardCatalog")
@@ -835,13 +811,13 @@ final class FirebaseFirestoreService: FirestoreService {
 #endif
     }
 
-    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, packId: String) async throws -> WalletTopUpCheckoutSession {
+    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, amountMinor: Int) async throws -> WalletTopUpCheckoutSession {
 #if canImport(FirebaseFunctions)
         let callable = functions.httpsCallable("createWalletTopUpCheckoutSession")
         let result = try await callable.call([
             "familyId": familyId,
             "parentUid": parentUid,
-            "packId": packId,
+            "amountMinor": amountMinor,
         ])
         guard let data = result.data as? [String: Any] else {
             throw NSError(
@@ -1594,28 +1570,6 @@ final class FirebaseFirestoreService: FirestoreService {
         )
     }
 
-    private func decodeWalletTopUpPack(_ data: [String: Any]) -> WalletTopUpPack? {
-        let id = data["id"] as? String ?? data["productId"] as? String ?? ""
-        let title = data["title"] as? String ?? data["name"] as? String ?? ""
-        let productDescription = data["productDescription"] as? String ?? data["description"] as? String
-        let chargeAmountMinor = data["chargeAmountMinor"] as? Int ?? data["amountMinor"] as? Int ?? 0
-        let bonusAmountMinor = data["bonusAmountMinor"] as? Int ?? 0
-        let badge = data["badge"] as? String
-        let sortOrder = data["sortOrder"] as? Int ?? Int.max
-        guard !id.isEmpty, !title.isEmpty, chargeAmountMinor > 0 else {
-            return nil
-        }
-        return WalletTopUpPack(
-            id: id,
-            title: title,
-            productDescription: productDescription,
-            chargeAmountMinor: chargeAmountMinor,
-            bonusAmountMinor: max(0, bonusAmountMinor),
-            badge: badge,
-            sortOrder: sortOrder
-        )
-    }
-
     private func decodeGiftCardVaultItem(id: String, data: [String: Any]) throws -> GiftCardVaultItem {
         let deliveredAt = (data["deliveredAt"] as? Timestamp)?.dateValue() ?? Date()
         let rewardName = data["rewardName"] as? String ?? "Gift Card"
@@ -1981,11 +1935,6 @@ final class MockFirestoreService: FirestoreService {
         storedWalletTopUpsByFamily[familyId]?[topUpId]
     }
 
-    func fetchWalletTopUpPacks(familyId: String, parentUid: String) async throws -> [WalletTopUpPack] {
-        _ = try ensureBillingCustomerId(familyId: familyId, parentUid: parentUid)
-        return WalletTopUpPack.sort(WalletTopUpPack.purchaseOptions)
-    }
-
     func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem] {
         storedGiftCardCatalogItems
     }
@@ -2195,12 +2144,12 @@ final class MockFirestoreService: FirestoreService {
         )
     }
 
-    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, packId: String) async throws -> WalletTopUpCheckoutSession {
-        guard let pack = WalletTopUpPack.purchaseOptions.first(where: { $0.id == packId }) else {
+    func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, amountMinor: Int) async throws -> WalletTopUpCheckoutSession {
+        guard amountMinor >= 1_000 else {
             throw NSError(
                 domain: "MockFirestoreService",
                 code: 422,
-                userInfo: [NSLocalizedDescriptionKey: "Select a valid wallet pack."]
+                userInfo: [NSLocalizedDescriptionKey: "Minimum wallet top-up is $10.00."]
             )
         }
         let customerId = try ensureBillingCustomerId(familyId: familyId, parentUid: parentUid)
@@ -2220,7 +2169,7 @@ final class MockFirestoreService: FirestoreService {
             id: topUpId,
             familyId: familyId,
             parentUid: parentUid,
-            amountMinor: pack.creditAmountMinor,
+            amountMinor: amountMinor,
             currencyCode: wallet.currencyCode,
             status: .pending,
             stripePaymentIntentId: paymentIntentId,
@@ -2271,17 +2220,13 @@ final class MockFirestoreService: FirestoreService {
             wallet.updatedAt = Date()
             storedFamilyWalletByFamily[familyId] = wallet
 
-            let packNote = WalletTopUpPack.purchaseOptions
-                .first(where: { $0.creditAmountMinor == record.amountMinor })?
-                .activityNote(currencyCode: record.currencyCode) ?? "Stripe top-up"
-
             let entry = WalletLedgerEntry(
                 id: UUID(uuidString: record.id) ?? UUID(),
                 type: .topUp,
                 amountMinor: record.amountMinor,
                 balanceAfterMinor: wallet.availableMinor,
                 currencyCode: record.currencyCode,
-                note: packNote,
+                note: "Stripe top-up",
                 topUpId: record.id,
                 stripePaymentIntentId: record.stripePaymentIntentId,
                 createdAt: Date(),

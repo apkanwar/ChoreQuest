@@ -327,19 +327,19 @@ private struct WalletTopUpSheet: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @Environment(\.dismiss) private var dismiss
 
-    @State private var availablePacks: [WalletTopUpPack] = []
-    @State private var selectedPack: WalletTopUpPack?
-    @State private var isLoadingPacks = false
+    @State private var amountText = "10.00"
     @State private var isPresentingCheckout = false
     @State private var isFinalizingTopUp = false
 #if canImport(StripePaymentSheet)
     @State private var paymentSheet: PaymentSheet?
 #endif
 
+    private let minimumTopUpMinor = 1_000
+
     var body: some View {
         NavigationStack {
             Form {
-                packSelectionSection
+                amountSection
 
                 if isFinalizingTopUp {
                     Section {
@@ -349,13 +349,10 @@ private struct WalletTopUpSheet: View {
             }
             .navigationTitle("Add Funds")
             .navigationBarTitleDisplayMode(.inline)
-            .task {
-                await loadPacks()
-            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
-                        .disabled(isLoadingPacks || isPresentingCheckout || isFinalizingTopUp)
+                        .disabled(isPresentingCheckout || isFinalizingTopUp)
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -371,76 +368,35 @@ private struct WalletTopUpSheet: View {
                 .padding(.top, 8)
                 .padding(.bottom, 12)
                 .background(.ultraThinMaterial)
-                .disabled(isLoadingPacks || isPresentingCheckout || isFinalizingTopUp || selectedPack == nil)
+                .disabled(isPresentingCheckout || isFinalizingTopUp || !canPurchase)
             }
         }
     }
 
-    private var packSelectionSection: some View {
-        Section("Choose a Pack") {
-            if isLoadingPacks && availablePacks.isEmpty {
-                ProgressView("Loading packs...")
-            } else if availablePacks.isEmpty {
-                Text("No wallet packs are available right now.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(availablePacks) { pack in
-                    Button {
-                        selectedPack = pack
-                    } label: {
-                        packRow(for: pack)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private func packRow(for pack: WalletTopUpPack) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(pack.title)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                    if let badge = pack.badge {
-                        Text(badge)
-                            .font(.headline)
-                    }
-                }
-                if let subtitle = packSubtitle(for: pack) {
-                    Text(subtitle)
-                        .font(.subheadline)
+    private var amountSection: some View {
+        Section {
+            LabeledContent("Top-Up") {
+                HStack(spacing: 8) {
+                    Text(WalletCurrencyDisplay.symbol(for: session.familyWallet.currencyCode))
                         .foregroundStyle(.secondary)
+                    TextField("10.00", text: $amountText)
+                        .multilineTextAlignment(.trailing)
+#if os(iOS)
+                        .keyboardType(.decimalPad)
+#endif
+                        .frame(width: 96)
                 }
             }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(WalletCurrencyDisplay.string(fromMinor: pack.chargeAmountMinor, currencyCode: session.familyWallet.currencyCode))
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                Text(session.familyWallet.currencyCode)
+            if let validationMessage {
+                Text(validationMessage)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.orange)
             }
-            Image(systemName: selectedPack?.id == pack.id ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(selectedPack?.id == pack.id ? Color.accentColor : Color.secondary)
+        } header: {
+            Text("Amount")
+        } footer: {
+            Text("Minimum top-up is \(WalletCurrencyDisplay.string(fromMinor: minimumTopUpMinor, currencyCode: session.familyWallet.currencyCode)) \(session.familyWallet.currencyCode).")
         }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-    }
-
-    @MainActor
-    private func loadPacks() async {
-        isLoadingPacks = true
-        let fetchedPacks = await session.fetchWalletTopUpPacks(forceRefresh: true)
-        availablePacks = WalletTopUpPack.sort(fetchedPacks)
-        if let selectedPack, availablePacks.contains(where: { $0.id == selectedPack.id }) {
-            self.selectedPack = availablePacks.first(where: { $0.id == selectedPack.id })
-        } else {
-            selectedPack = availablePacks.first
-        }
-        isLoadingPacks = false
     }
 
     @MainActor
@@ -450,8 +406,12 @@ private struct WalletTopUpSheet: View {
             session.errorMessage = "Unable to open Stripe checkout right now."
             return
         }
-        guard let selectedPack else {
-            session.errorMessage = "Select a wallet pack first."
+        guard let amountMinor = parsedAmountMinor else {
+            session.errorMessage = "Enter a valid amount."
+            return
+        }
+        guard amountMinor >= minimumTopUpMinor else {
+            session.errorMessage = "Minimum wallet top-up is \(WalletCurrencyDisplay.string(fromMinor: minimumTopUpMinor, currencyCode: session.familyWallet.currencyCode))."
             return
         }
 
@@ -460,7 +420,7 @@ private struct WalletTopUpSheet: View {
         }
 
         do {
-            let checkoutSession = try await session.createWalletTopUpCheckoutSession(pack: selectedPack)
+            let checkoutSession = try await session.createWalletTopUpCheckoutSession(amountMinor: amountMinor)
             STPAPIClient.shared.publishableKey = checkoutSession.publishableKey
 
             var configuration = PaymentSheet.Configuration()
@@ -530,9 +490,51 @@ private struct WalletTopUpSheet: View {
     }
     #endif
 
-    private func packSubtitle(for pack: WalletTopUpPack) -> String? {
-        let trimmed = pack.productDescription?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed?.isEmpty == false ? trimmed : nil
+    private var parsedAmountMinor: Int? {
+        parseAmountMinor(from: amountText)
+    }
+
+    private var canPurchase: Bool {
+        guard let parsedAmountMinor else { return false }
+        return parsedAmountMinor >= minimumTopUpMinor
+    }
+
+    private var validationMessage: String? {
+        let trimmed = amountText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let parsedAmountMinor else {
+            return "Enter a valid amount."
+        }
+        guard parsedAmountMinor >= minimumTopUpMinor else {
+            return "Minimum top-up is \(WalletCurrencyDisplay.string(fromMinor: minimumTopUpMinor, currencyCode: session.familyWallet.currencyCode))."
+        }
+        return nil
+    }
+
+    private func parseAmountMinor(from value: String) -> Int? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let sanitized = trimmed
+            .replacingOccurrences(of: ",", with: ".")
+            .filter { $0.isNumber || $0 == "." }
+
+        guard !sanitized.isEmpty,
+              sanitized.filter({ $0 == "." }).count <= 1,
+              let decimalAmount = Decimal(string: sanitized, locale: Locale(identifier: "en_US_POSIX")),
+              decimalAmount > 0 else {
+            return nil
+        }
+
+        var amountMinorDecimal = decimalAmount * 100
+        var roundedMinor = Decimal()
+        NSDecimalRound(&roundedMinor, &amountMinorDecimal, 0, .plain)
+        guard roundedMinor == amountMinorDecimal else {
+            return nil
+        }
+
+        let amountMinor = NSDecimalNumber(decimal: roundedMinor).intValue
+        return amountMinor > 0 ? amountMinor : nil
     }
 
     private var actionButtonTitle: String {
@@ -542,13 +544,10 @@ private struct WalletTopUpSheet: View {
         if isPresentingCheckout {
             return "Opening Checkout..."
         }
-        if isLoadingPacks {
-            return "Loading Packs..."
-        }
-        guard let selectedPack else {
+        guard let parsedAmountMinor else {
             return "Purchase"
         }
-        return "Purchase \(selectedPack.title)"
+        return "Purchase \(WalletCurrencyDisplay.string(fromMinor: parsedAmountMinor, currencyCode: session.familyWallet.currencyCode))"
     }
 }
 

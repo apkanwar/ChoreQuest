@@ -31,9 +31,9 @@ struct ChoreQuestTests {
             _ = try await service.createWalletTopUpCheckoutSession(
                 familyId: family.id,
                 parentUid: parent.id,
-                packId: "invalid-pack"
+                amountMinor: 999
             )
-            Issue.record("Expected invalid wallet pack selection to throw.")
+            Issue.record("Expected invalid wallet top-up amount to throw.")
         } catch {
             let nsError = error as NSError
             #expect(nsError.code == 422)
@@ -42,14 +42,14 @@ struct ChoreQuestTests {
         let checkout = try await service.createWalletTopUpCheckoutSession(
             familyId: family.id,
             parentUid: parent.id,
-            packId: WalletTopUpPack.popular.id
+            amountMinor: 1_500
         )
         let pendingRecord = try await service.fetchWalletTopUpRecord(
             familyId: family.id,
             topUpId: checkout.topUpId
         )
         #expect(pendingRecord?.status == .pending)
-        #expect(pendingRecord?.amountMinor == 1_600)
+        #expect(pendingRecord?.amountMinor == 1_500)
 
         let toppedUp = try await service.resolveWalletTopUp(
             familyId: family.id,
@@ -60,12 +60,12 @@ struct ChoreQuestTests {
         #expect(toppedUp.status == .succeeded)
 
         let walletAfterTopUp = try await service.fetchFamilyWalletSnapshot(familyId: family.id)
-        #expect(walletAfterTopUp.wallet.availableMinor == 1_600)
+        #expect(walletAfterTopUp.wallet.availableMinor == 1_500)
         #expect(walletAfterTopUp.ledger.count == 1)
         #expect(walletAfterTopUp.ledger[0].type == .topUp)
         #expect(walletAfterTopUp.ledger[0].topUpId == checkout.topUpId)
         #expect(walletAfterTopUp.ledger[0].stripePaymentIntentId == "pi_test_topup")
-        #expect(walletAfterTopUp.ledger[0].amountMinor == 1_600)
+        #expect(walletAfterTopUp.ledger[0].amountMinor == 1_500)
 
         _ = try await service.resolveWalletTopUp(
             familyId: family.id,
@@ -75,7 +75,7 @@ struct ChoreQuestTests {
         )
 
         let snapshotAfterDuplicateWebhook = try await service.fetchFamilyWalletSnapshot(familyId: family.id)
-        #expect(snapshotAfterDuplicateWebhook.wallet.availableMinor == 1_600)
+        #expect(snapshotAfterDuplicateWebhook.wallet.availableMinor == 1_500)
         #expect(snapshotAfterDuplicateWebhook.ledger.count == 1)
 
         let adjusted = try await service.adjustFamilyWallet(
@@ -83,17 +83,17 @@ struct ChoreQuestTests {
             amountMinor: -500,
             note: "Manual correction"
         )
-        #expect(adjusted.availableMinor == 1_100)
+        #expect(adjusted.availableMinor == 1_000)
 
         let snapshot = try await service.fetchFamilyWalletSnapshot(familyId: family.id)
-        #expect(snapshot.wallet.availableMinor == 1_100)
+        #expect(snapshot.wallet.availableMinor == 1_000)
         #expect(snapshot.ledger.count == 2)
         #expect(snapshot.ledger[0].type == .adjustment)
         #expect(snapshot.ledger[0].amountMinor == -500)
-        #expect(snapshot.ledger[0].balanceAfterMinor == 1_100)
+        #expect(snapshot.ledger[0].balanceAfterMinor == 1_000)
         #expect(snapshot.ledger[0].note == "Manual correction")
         #expect(snapshot.ledger[1].type == .topUp)
-        #expect(snapshot.ledger[1].amountMinor == 1_600)
+        #expect(snapshot.ledger[1].amountMinor == 1_500)
 
         do {
             _ = try await service.adjustFamilyWallet(
@@ -108,7 +108,7 @@ struct ChoreQuestTests {
         }
 
         let finalSnapshot = try await service.fetchFamilyWalletSnapshot(familyId: family.id)
-        #expect(finalSnapshot.wallet.availableMinor == 1_100)
+        #expect(finalSnapshot.wallet.availableMinor == 1_000)
         #expect(finalSnapshot.ledger.count == 2)
     }
 
@@ -336,7 +336,7 @@ struct ChoreQuestTests {
         let checkout = try await service.createWalletTopUpCheckoutSession(
             familyId: family.id,
             parentUid: parent.id,
-            packId: WalletTopUpPack.bestValue.id
+            amountMinor: 2_000
         )
         let failed = try await service.resolveWalletTopUp(
             familyId: family.id,
@@ -523,7 +523,7 @@ struct ChoreQuestTests {
         let checkout = try await service.createWalletTopUpCheckoutSession(
             familyId: family.id,
             parentUid: parent.id,
-            packId: WalletTopUpPack.bestValue.id
+            amountMinor: 2_000
         )
         _ = try await service.resolveWalletTopUp(
             familyId: family.id,
@@ -639,7 +639,7 @@ private struct GiftCardFixture {
             let checkout = try await service.createWalletTopUpCheckoutSession(
                 familyId: family.id,
                 parentUid: parent.id,
-                packId: walletMinor >= WalletTopUpPack.bestValue.chargeAmountMinor ? WalletTopUpPack.bestValue.id : WalletTopUpPack.basic.id
+                amountMinor: walletMinor
             )
             _ = try await service.resolveWalletTopUp(
                 familyId: family.id,

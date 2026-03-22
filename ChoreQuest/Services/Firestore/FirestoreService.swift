@@ -1644,6 +1644,7 @@ final class MockFirestoreService: FirestoreService {
     private var storedGiftCardVaultByFamily: [String: [GiftCardVaultItem]] = [:]
     private var storedGiftCardCatalogItems: [GiftCardCatalogItem] = GiftCardCatalog.previewItems
     private var mockGiftBitAvailableFundsMinorByCurrency: [String: Int] = [GiftCardCatalog.defaultCurrencyCode: 0]
+    private var mockGiftBitPendingFundsMinorByCurrency: [String: Int] = [GiftCardCatalog.defaultCurrencyCode: 0]
     private var mockGiftBitFundingShouldFail = false
     private var mockGiftBitOrderShouldFail = false
     private var storedGiftBitOperationIds: Set<String> = []
@@ -1665,6 +1666,7 @@ final class MockFirestoreService: FirestoreService {
         storedGiftCardVaultByFamily.removeAll()
         storedGiftCardCatalogItems = GiftCardCatalog.previewItems
         mockGiftBitAvailableFundsMinorByCurrency = [GiftCardCatalog.defaultCurrencyCode: 0]
+        mockGiftBitPendingFundsMinorByCurrency = [GiftCardCatalog.defaultCurrencyCode: 0]
         mockGiftBitFundingShouldFail = false
         mockGiftBitOrderShouldFail = false
         storedGiftBitOperationIds.removeAll()
@@ -1676,6 +1678,7 @@ final class MockFirestoreService: FirestoreService {
     func configureMockGiftBit(
         catalogItems: [GiftCardCatalogItem]? = nil,
         availableFundsMinor: Int? = nil,
+        pendingFundsMinor: Int? = nil,
         fundingShouldFail: Bool? = nil,
         orderShouldFail: Bool? = nil
     ) {
@@ -1684,6 +1687,9 @@ final class MockFirestoreService: FirestoreService {
         }
         if let availableFundsMinor {
             mockGiftBitAvailableFundsMinorByCurrency[GiftCardCatalog.defaultCurrencyCode] = max(0, availableFundsMinor)
+        }
+        if let pendingFundsMinor {
+            mockGiftBitPendingFundsMinorByCurrency[GiftCardCatalog.defaultCurrencyCode] = max(0, pendingFundsMinor)
         }
         if let fundingShouldFail {
             mockGiftBitFundingShouldFail = fundingShouldFail
@@ -1695,6 +1701,10 @@ final class MockFirestoreService: FirestoreService {
 
     func mockGiftBitAvailableFunds(currencyCode: String = GiftCardCatalog.defaultCurrencyCode) -> Int {
         mockGiftBitAvailableFundsMinorByCurrency[currencyCode] ?? 0
+    }
+
+    func mockGiftBitPendingFunds(currencyCode: String = GiftCardCatalog.defaultCurrencyCode) -> Int {
+        mockGiftBitPendingFundsMinorByCurrency[currencyCode] ?? 0
     }
 
     func fetchUserProfile(uid: String) async throws -> UserProfile? {
@@ -2489,8 +2499,10 @@ final class MockFirestoreService: FirestoreService {
                     let existingCampaignId = "giftbit-campaign-\(submission.id.uuidString.lowercased())"
 
                     if !storedGiftBitOperationIds.contains(existingOperationId) {
-                        let availableProviderFunds = mockGiftBitAvailableFundsMinorByCurrency[currencyCode] ?? 0
-                        if availableProviderFunds < mockGiftBitReplenishThresholdMinor {
+                        var availableProviderFunds = mockGiftBitAvailableFundsMinorByCurrency[currencyCode] ?? 0
+                        var pendingProviderFunds = mockGiftBitPendingFundsMinorByCurrency[currencyCode] ?? 0
+                        let availableAndPendingProviderFunds = availableProviderFunds + pendingProviderFunds
+                        if availableAndPendingProviderFunds < mockGiftBitReplenishThresholdMinor {
                             if mockGiftBitFundingShouldFail {
                                 throw NSError(
                                     domain: "MockFirestoreService",
@@ -2498,11 +2510,12 @@ final class MockFirestoreService: FirestoreService {
                                     userInfo: [NSLocalizedDescriptionKey: "GiftBit funding failed."]
                                 )
                             }
-                            let replenishedFunds = min(
-                                mockGiftBitMaximumAvailableFundsMinor,
-                                availableProviderFunds + mockGiftBitReplenishAmountMinor
+                            let replenishmentAmount = min(
+                                mockGiftBitReplenishAmountMinor,
+                                max(0, mockGiftBitMaximumAvailableFundsMinor - availableAndPendingProviderFunds)
                             )
-                            mockGiftBitAvailableFundsMinorByCurrency[currencyCode] = replenishedFunds
+                            availableProviderFunds += replenishmentAmount
+                            mockGiftBitAvailableFundsMinorByCurrency[currencyCode] = availableProviderFunds
                         }
 
                         if mockGiftBitOrderShouldFail {
@@ -2513,15 +2526,21 @@ final class MockFirestoreService: FirestoreService {
                             )
                         }
 
-                        let fundsAfterTopUp = mockGiftBitAvailableFundsMinorByCurrency[currencyCode] ?? 0
-                        guard fundsAfterTopUp >= faceValueMinor else {
+                        if availableProviderFunds < faceValueMinor, pendingProviderFunds > 0 {
+                            availableProviderFunds += pendingProviderFunds
+                            pendingProviderFunds = 0
+                            mockGiftBitAvailableFundsMinorByCurrency[currencyCode] = availableProviderFunds
+                            mockGiftBitPendingFundsMinorByCurrency[currencyCode] = pendingProviderFunds
+                        }
+
+                        guard availableProviderFunds >= faceValueMinor else {
                             throw NSError(
                                 domain: "MockFirestoreService",
                                 code: 409,
                                 userInfo: [NSLocalizedDescriptionKey: "GiftBit account has insufficient funds."]
                             )
                         }
-                        mockGiftBitAvailableFundsMinorByCurrency[currencyCode] = fundsAfterTopUp - faceValueMinor
+                        mockGiftBitAvailableFundsMinorByCurrency[currencyCode] = availableProviderFunds - faceValueMinor
                         storedGiftBitOperationIds.insert(existingOperationId)
                     }
 

@@ -203,6 +203,23 @@ struct ChoreQuestTests {
     }
 
     @Test
+    func providerBackedGiftCardDoesNotRefillWhenPendingAndAvailableFundsAlreadyMeetThreshold() async throws {
+        let fixture = try await GiftCardFixture.make()
+        fixture.service.configureMockGiftBit(availableFundsMinor: 0, pendingFundsMinor: 12_000)
+
+        try await fixture.service.updateSubmissionStatus(
+            familyId: fixture.family.id,
+            submissionId: fixture.submission.id,
+            status: .approved,
+            rejectionReason: nil,
+            giftCardFulfillment: nil
+        )
+
+        #expect(fixture.service.mockGiftBitAvailableFunds() == 11_500)
+        #expect(fixture.service.mockGiftBitPendingFunds() == 0)
+    }
+
+    @Test
     func rejectingGiftCardSubmissionDoesNotCreateVaultOrDebitWallet() async throws {
         let fixture = try await GiftCardFixture.make()
 

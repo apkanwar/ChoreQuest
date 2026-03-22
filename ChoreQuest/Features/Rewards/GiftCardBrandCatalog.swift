@@ -44,7 +44,7 @@ enum GiftCardCatalog {
     static let defaultCountryCode = "CA"
     static let defaultProvider: GiftCardProvider = .giftbit
     static let supportedCurrencyCodes: Set<String> = ["CAD"]
-    static let defaultRewardAmountsMinor = [500, 1_000, 2_000]
+    static let defaultRewardAmountsMinor = [500, 1_000, 2_500]
 
     static let previewItems: [GiftCardCatalogItem] = [
         GiftCardCatalogItem(
@@ -79,7 +79,7 @@ enum GiftCardCatalog {
             fallbackIcon: "🍕",
             countryCode: defaultCountryCode,
             currencyCode: defaultCurrencyCode,
-            minValueMinor: 500,
+            minValueMinor: 2_500,
             maxValueMinor: 10_000,
             allowedValuesMinor: defaultRewardAmountsMinor
         ),

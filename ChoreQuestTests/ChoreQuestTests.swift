@@ -128,20 +128,20 @@ struct ChoreQuestTests {
         #expect(kidProfile?.stars == 80)
 
         let walletSnapshot = try await fixture.service.fetchFamilyWalletSnapshot(familyId: fixture.family.id)
-        #expect(walletSnapshot.wallet.availableMinor == 350)
+        #expect(walletSnapshot.wallet.availableMinor == 420)
         #expect(fixture.service.mockGiftBitAvailableFunds() == 24_500)
 
         guard let debit = walletSnapshot.ledger.first(where: { $0.type == .giftCardDebit }) else {
             Issue.record("Expected a gift card debit ledger entry.")
             return
         }
-        #expect(debit.amountMinor == -650)
-        #expect(debit.balanceAfterMinor == 350)
+        #expect(debit.amountMinor == -580)
+        #expect(debit.balanceAfterMinor == 420)
         #expect(debit.provider == .giftbit)
         #expect(debit.brandName == "Tim Hortons")
         #expect(debit.faceValueMinor == 500)
-        #expect(debit.serviceFeeMinor == 150)
-        #expect(debit.walletChargeMinor == 650)
+        #expect(debit.serviceFeeMinor == 80)
+        #expect(debit.walletChargeMinor == 580)
         #expect(debit.submissionId == fixture.submission.id)
         #expect(debit.rewardId == fixture.reward.id)
         #expect(debit.kidId == fixture.kid.id)
@@ -165,8 +165,8 @@ struct ChoreQuestTests {
         #expect(deliveredCard.provider == .giftbit)
         #expect(deliveredCard.brandCode == "TIMHORTONS")
         #expect(deliveredCard.valueMinor == 500)
-        #expect(deliveredCard.serviceFeeMinor == 150)
-        #expect(deliveredCard.walletChargeMinor == 650)
+        #expect(deliveredCard.serviceFeeMinor == 80)
+        #expect(deliveredCard.walletChargeMinor == 580)
         #expect(deliveredCard.claimURL == "https://testbed.giftbit.com/direct/\(fixture.submission.id.uuidString.lowercased())")
         #expect(deliveredCard.code == nil)
         #expect(deliveredCard.pin == nil)

@@ -37,6 +37,35 @@ struct ProfileSetupView: View {
             Spacer()
         }
         .padding()
+        .task {
+            guard displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            if let providerFirstName = providerFirstName(from: user) {
+                displayName = providerFirstName
+            }
+        }
+    }
+}
+
+private extension ProfileSetupView {
+    func providerFirstName(from user: AuthenticatedUser) -> String? {
+        guard let rawDisplayName = user.displayName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawDisplayName.isEmpty else {
+            return nil
+        }
+
+        let formatter = PersonNameComponentsFormatter()
+        if let givenName = formatter.personNameComponents(from: rawDisplayName)?.givenName?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !givenName.isEmpty {
+            return givenName
+        }
+
+        let firstToken = rawDisplayName
+            .split(whereSeparator: \.isWhitespace)
+            .first
+            .map(String.init)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (firstToken?.isEmpty == false) ? firstToken : nil
     }
 }
 

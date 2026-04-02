@@ -46,7 +46,7 @@ final class ChoresViewModel: ObservableObject {
     func assign(ids: Set<UUID>, to assigneeId: String) {
         let assignees = assigneeId.isEmpty ? [] : [assigneeId]
         for index in chores.indices where ids.contains(chores[index].id) {
-            chores[index].assignedTo = assignees
+            chores[index].setAssignedUserIds(assignees)
         }
     }
 
@@ -64,7 +64,7 @@ final class ChoresViewModel: ObservableObject {
         guard !id.isEmpty else { return }
         availableKids.removeAll { $0.id == id }
         for index in chores.indices {
-            chores[index].assignedTo.removeAll { $0 == id }
+            chores[index].removeAssignee(id)
         }
     }
 

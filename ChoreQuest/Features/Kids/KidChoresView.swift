@@ -82,7 +82,7 @@ struct KidChoresView: View {
 }
 
 private extension KidChoresView {
-    func isSubmissionOpen(for chore: Chore, on date: Date = Date()) -> Bool {
+    func isSubmissionOpen(for chore: Chore, dueDate: Date, on date: Date = Date()) -> Bool {
         if chore.paused { return false }
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: date)
@@ -90,13 +90,13 @@ private extension KidChoresView {
         case .once:
             return true
         case .daily:
-            return calendar.isDate(calendar.startOfDay(for: chore.dueDate), inSameDayAs: today)
+            return calendar.isDate(calendar.startOfDay(for: dueDate), inSameDayAs: today)
         case .weekly:
-            let choreWeekStart = startOfWeekSunday(for: chore.dueDate, calendar: calendar)
+            let choreWeekStart = startOfWeekSunday(for: dueDate, calendar: calendar)
             let todayWeekStart = startOfWeekSunday(for: today, calendar: calendar)
             return choreWeekStart == todayWeekStart
         case .monthly:
-            let choreComps = calendar.dateComponents([.year, .month], from: chore.dueDate)
+            let choreComps = calendar.dateComponents([.year, .month], from: dueDate)
             let todayComps = calendar.dateComponents([.year, .month], from: today)
             return choreComps.year == todayComps.year && choreComps.month == todayComps.month
         }
@@ -130,24 +130,26 @@ private extension KidChoresView {
     var choresCard: some View {
         VStack(alignment: .leading, spacing: AppSpacing.section) {
             AppSectionHeader(title: "My Chores")
-            ForEach(assignedChores) { chore in
+            ForEach(assignedChores) { assignment in
                 KidChoreRow(
-                    chore: chore,
-                    isSubmitting: uploadingChoreId == chore.id,
-                    isSubmitted: submittedChoreIDs.contains(chore.id),
-                    canSubmit: isSubmissionOpen(for: chore)
+                    chore: assignment.chore,
+                    dueDate: assignment.dueDate,
+                    isSubmitting: uploadingChoreId == assignment.chore.id,
+                    isSubmitted: submittedChoreIDs.contains(assignment.chore.id),
+                    canSubmit: isSubmissionOpen(for: assignment.chore, dueDate: assignment.dueDate)
                 ) { item in
-                    Task { await submit(chore: chore, with: item) }
+                    Task { await submit(chore: assignment.chore, with: item) }
                 }
             }
         }
         .appCardStyle()
     }
 
-    var assignedChores: [Chore] {
+    var assignedChores: [KidAssignedChore] {
         guard let kidId = session.profile?.id else { return [] }
-        return choresVM.chores.filter { chore in
-            chore.assignedTo.contains(kidId) && !chore.paused
+        return choresVM.chores.compactMap { chore in
+            guard !chore.paused, let dueDate = chore.dueDate(for: kidId) else { return nil }
+            return KidAssignedChore(chore: chore, dueDate: dueDate)
         }
     }
 
@@ -201,8 +203,16 @@ private extension KidChoresView {
     }
 }
 
+private struct KidAssignedChore: Identifiable {
+    let chore: Chore
+    let dueDate: Date
+
+    var id: UUID { chore.id }
+}
+
 private struct KidChoreRow: View {
     let chore: Chore
+    let dueDate: Date
     let isSubmitting: Bool
     let isSubmitted: Bool
     let canSubmit: Bool
@@ -263,10 +273,10 @@ private struct KidChoreRow: View {
     }
 
     private var metaLine: some View {
-        let dateText = chore.dueDate.formatted(.dateTime.month(.abbreviated).day().year())
+        let dateText = dueDate.formatted(.dateTime.month(.abbreviated).day().year())
         let calendar = Calendar.current
-        let isOverdue = calendar.startOfDay(for: chore.dueDate) < calendar.startOfDay(for: Date())
-        let isDueToday = calendar.isDateInToday(chore.dueDate)
+        let isOverdue = calendar.startOfDay(for: dueDate) < calendar.startOfDay(for: Date())
+        let isDueToday = calendar.isDateInToday(dueDate)
         let isDueSoon = isOverdue || isDueToday
 
         return HStack(spacing: 10) {
@@ -309,11 +319,11 @@ private struct KidChoreRow: View {
     let session = AppSessionViewModel.previewKidSession()
     var chores = Chore.previewList
     if !chores.isEmpty {
-        chores[0].assignedTo = ["kid-preview"]
+        chores[0].setAssignedUserIds(["kid-preview"])
         chores[0].paused = false
         // Ensure due date is today or later so it shows clearly
         if chores[0].dueDate < Date() {
-            chores[0].dueDate = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+            chores[0].resetAllDueDates(to: Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date())
         }
     }
     let choresVM = ChoresViewModel(chores: chores, availableKids: [Kid(id: "kid-preview", name: "Kenny Kid")]) 

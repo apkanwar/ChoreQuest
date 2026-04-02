@@ -29,6 +29,7 @@ struct HistoryEntry: Identifiable, Hashable, Codable {
     // Deep-linking to related content
     var submissionId: UUID?
     var choreId: UUID?
+    var assignmentDueDate: Date?
     var rewardId: UUID?
     var photoURL: String?
     var result: SubmissionStatus?
@@ -47,6 +48,7 @@ struct HistoryEntry: Identifiable, Hashable, Codable {
         timestamp: Date = Date(),
         submissionId: UUID? = nil,
         choreId: UUID? = nil,
+        assignmentDueDate: Date? = nil,
         rewardId: UUID? = nil,
         photoURL: String? = nil,
         result: SubmissionStatus? = nil,
@@ -64,6 +66,7 @@ struct HistoryEntry: Identifiable, Hashable, Codable {
         self.timestamp = timestamp
         self.submissionId = submissionId
         self.choreId = choreId
+        self.assignmentDueDate = assignmentDueDate
         self.rewardId = rewardId
         self.photoURL = photoURL
         self.result = result

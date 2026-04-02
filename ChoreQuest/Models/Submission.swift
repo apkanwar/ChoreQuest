@@ -30,6 +30,7 @@ struct Submission: Identifiable, Hashable, Codable {
 
     var choreId: UUID?
     var choreName: String?
+    var assignmentDueDate: Date?
     var rewardId: UUID?
     var rewardName: String?
     var rewardKind: RewardKind?
@@ -57,6 +58,7 @@ struct Submission: Identifiable, Hashable, Codable {
         createdAt: Date = Date(),
         choreId: UUID? = nil,
         choreName: String? = nil,
+        assignmentDueDate: Date? = nil,
         rewardId: UUID? = nil,
         rewardName: String? = nil,
         rewardKind: RewardKind? = nil,
@@ -76,6 +78,7 @@ struct Submission: Identifiable, Hashable, Codable {
         self.createdAt = createdAt
         self.choreId = choreId
         self.choreName = choreName
+        self.assignmentDueDate = assignmentDueDate
         self.rewardId = rewardId
         self.rewardName = rewardName
         self.rewardKind = rewardKind

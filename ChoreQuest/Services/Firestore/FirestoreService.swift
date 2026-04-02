@@ -670,11 +670,18 @@ final class FirebaseFirestoreService: FirestoreService {
         if !profile.id.isEmpty {
             let choresSnap = try await familyRef.collection(Collection.chores).getDocuments()
             for doc in choresSnap.documents {
-                let assigned = doc.data()["assignedTo"] as? [String] ?? []
-                let filtered = assigned.filter { $0 != profile.id }
-                if filtered.count != assigned.count {
+                let data = doc.data()
+                let assigned = data["assignedTo"] as? [String] ?? []
+                let dueDate = (data["dueDate"] as? Timestamp)?.dateValue() ?? Date()
+                let assignees = decodeAssignees(data["assignees"], fallbackDueDate: dueDate, legacyAssignedTo: assigned)
+                let filteredAssignees = assignees.filter { $0.userId != profile.id }
+                if filteredAssignees.count != assignees.count {
+                    let filteredAssignedIds = filteredAssignees.map(\.userId)
+                    let persistedDueDate = filteredAssignees.map(\.dueDate).min() ?? dueDate
                     try await doc.reference.setData([
-                        "assignedTo": filtered,
+                        "assignedTo": filteredAssignedIds,
+                        "assignees": encodeAssignees(filteredAssignees),
+                        "dueDate": Timestamp(date: persistedDueDate),
                         "updatedAt": FieldValue.serverTimestamp()
                     ], merge: true)
                 }
@@ -922,6 +929,7 @@ final class FirebaseFirestoreService: FirestoreService {
             let data: [String: Any] = [
                 "name": chore.name,
                 "assignedTo": chore.assignedTo,
+                "assignees": encodeAssignees(chore.assignees),
                 "dueDate": Timestamp(date: chore.dueDate),
                 "rewardStars": chore.rewardStars,
                 "punishmentStars": chore.punishmentStars,
@@ -981,6 +989,9 @@ final class FirebaseFirestoreService: FirestoreService {
         if let choreName = submission.choreName {
             data["choreName"] = choreName
         }
+        if let assignmentDueDate = submission.assignmentDueDate {
+            data["assignmentDueDate"] = Timestamp(date: assignmentDueDate)
+        }
         if let rewardId = submission.rewardId {
             data["rewardId"] = rewardId.uuidString
         }
@@ -1031,6 +1042,7 @@ final class FirebaseFirestoreService: FirestoreService {
             "timestamp": Timestamp(date: entry.timestamp),
             "submissionId": entry.submissionId?.uuidString as Any,
             "choreId": entry.choreId?.uuidString as Any,
+            "assignmentDueDate": entry.assignmentDueDate.map(Timestamp.init(date:)) as Any,
             "rewardId": entry.rewardId?.uuidString as Any,
             "photoURL": entry.photoURL as Any,
             "result": entry.result?.rawValue as Any,
@@ -1067,6 +1079,7 @@ final class FirebaseFirestoreService: FirestoreService {
                 timestamp: ts,
                 submissionId: (data["submissionId"] as? String).flatMap(UUID.init(uuidString:)),
                 choreId: (data["choreId"] as? String).flatMap(UUID.init(uuidString:)),
+                assignmentDueDate: (data["assignmentDueDate"] as? Timestamp)?.dateValue(),
                 rewardId: (data["rewardId"] as? String).flatMap(UUID.init(uuidString:)),
                 photoURL: data["photoURL"] as? String,
                 result: (data["result"] as? String).flatMap(SubmissionStatus.init(rawValue:)),
@@ -1188,6 +1201,7 @@ final class FirebaseFirestoreService: FirestoreService {
                 createdAt: createdAt,
                 choreId: (data["choreId"] as? String).flatMap(UUID.init(uuidString:)),
                 choreName: data["choreName"] as? String,
+                assignmentDueDate: (data["assignmentDueDate"] as? Timestamp)?.dateValue(),
                 rewardId: (data["rewardId"] as? String).flatMap(UUID.init(uuidString:)),
                 rewardName: data["rewardName"] as? String,
                 rewardKind: (data["rewardKind"] as? String).flatMap(RewardKind.init(rawValue:)),
@@ -1437,13 +1451,14 @@ final class FirebaseFirestoreService: FirestoreService {
         let assignedTo = data["assignedTo"] as? [String] ?? []
         let dueTimestamp = data["dueDate"] as? Timestamp
         let dueDate = dueTimestamp?.dateValue() ?? Date()
+        let assignees = decodeAssignees(data["assignees"], fallbackDueDate: dueDate, legacyAssignedTo: assignedTo)
         let rewardStars = data["rewardStars"] as? Int ?? 0
         let punishmentStars = data["punishmentStars"] as? Int ?? 0
         let frequencyRaw = data["frequency"] as? String ?? Chore.Frequency.once.rawValue
         let frequency = Chore.Frequency(rawValue: frequencyRaw) ?? .once
         let paused = data["paused"] as? Bool ?? false
         let icon = data["icon"] as? String ?? "🧹"
-        return Chore(id: UUID(uuidString: id) ?? UUID(), name: name, assignedTo: assignedTo, dueDate: dueDate, rewardStars: rewardStars, punishmentStars: punishmentStars, frequency: frequency, paused: paused, icon: icon)
+        return Chore(id: UUID(uuidString: id) ?? UUID(), name: name, assignees: assignees, dueDate: dueDate, rewardStars: rewardStars, punishmentStars: punishmentStars, frequency: frequency, paused: paused, icon: icon)
     }
 
     private func decodeReward(id: String, data: [String: Any]) throws -> Reward {
@@ -1462,6 +1477,32 @@ final class FirebaseFirestoreService: FirestoreService {
             kind: kind,
             giftCardConfig: giftCardConfig
         )
+    }
+
+    private func encodeAssignees(_ assignees: [ChoreAssignee]) -> [[String: Any]] {
+        assignees.map { assignee in
+            [
+                "userId": assignee.userId,
+                "dueDate": Timestamp(date: assignee.dueDate)
+            ]
+        }
+    }
+
+    private func decodeAssignees(_ rawValue: Any?, fallbackDueDate: Date, legacyAssignedTo: [String]) -> [ChoreAssignee] {
+        if let values = rawValue as? [[String: Any]] {
+            let decoded = values.compactMap { value -> ChoreAssignee? in
+                guard let userId = value["userId"] as? String, !userId.isEmpty else { return nil }
+                let dueDate = (value["dueDate"] as? Timestamp)?.dateValue() ?? fallbackDueDate
+                return ChoreAssignee(userId: userId, dueDate: dueDate)
+            }
+            if !decoded.isEmpty {
+                return decoded
+            }
+        }
+
+        return legacyAssignedTo.map { userId in
+            ChoreAssignee(userId: userId, dueDate: fallbackDueDate)
+        }
     }
 
     private func encodeGiftCardConfig(_ config: GiftCardConfig) -> [String: Any] {
@@ -2017,7 +2058,7 @@ final class MockFirestoreService: FirestoreService {
             snapshot.parents.removeAll { $0.id == userId }
             snapshot.chores = snapshot.chores.map { chore in
                 var updated = chore
-                updated.assignedTo = chore.assignedTo.filter { $0 != userId }
+                updated.removeAssignee(userId)
                 return updated
             }
             storedFamilyData[familyId] = snapshot
@@ -2053,6 +2094,9 @@ final class MockFirestoreService: FirestoreService {
                     amount: entry.amount,
                     timestamp: entry.timestamp,
                     submissionId: entry.submissionId,
+                    choreId: entry.choreId,
+                    assignmentDueDate: entry.assignmentDueDate,
+                    rewardId: entry.rewardId,
                     photoURL: entry.photoURL,
                     result: entry.result,
                     decidedByUid: decidedUid,
@@ -2393,6 +2437,7 @@ final class MockFirestoreService: FirestoreService {
             timestamp: existing.timestamp,
             submissionId: existing.submissionId,
             choreId: existing.choreId,
+            assignmentDueDate: existing.assignmentDueDate,
             rewardId: existing.rewardId,
             photoURL: existing.photoURL,
             result: existing.result,
@@ -2431,13 +2476,14 @@ final class MockFirestoreService: FirestoreService {
         var amount = 0
         var entryIcon: String?
         var entryNote = rejectionReason
+        var assignmentDueDate = submission.assignmentDueDate
 
         switch submission.type {
         case .chore:
             let stars = submission.rewardStars ?? 0
             if status == .approved {
                 if let choreId = submission.choreId {
-                    advanceStoredApprovedChore(
+                    assignmentDueDate = advanceStoredApprovedChore(
                         familyId: familyId,
                         choreId: choreId,
                         approvedKidId: submission.kidUid,
@@ -2653,6 +2699,7 @@ final class MockFirestoreService: FirestoreService {
             timestamp: now,
             submissionId: submission.id,
             choreId: submission.choreId,
+            assignmentDueDate: assignmentDueDate,
             rewardId: submission.rewardId,
             photoURL: submission.photoURL,
             result: status,
@@ -2699,24 +2746,30 @@ final class MockFirestoreService: FirestoreService {
         choreId: UUID,
         approvedKidId: String,
         asOf now: Date
-    ) {
+    ) -> Date? {
         guard var snapshot = storedFamilyData[familyId],
               let index = snapshot.chores.firstIndex(where: { $0.id == choreId }) else {
-            return
+            return nil
         }
 
         var chore = snapshot.chores[index]
+        let approvedDueDate = chore.dueDate(for: approvedKidId)
         switch chore.frequency {
         case .once:
-            chore.assignedTo.removeAll { $0 == approvedKidId }
+            chore.removeAssignee(approvedKidId)
             chore.paused = false
         case .daily, .weekly, .monthly:
-            chore.dueDate = nextStoredDueDate(for: chore.frequency, from: chore.dueDate, asOf: now)
+            let currentDueDate = approvedDueDate ?? chore.dueDate
+            chore.setDueDate(
+                nextStoredDueDate(for: chore.frequency, from: currentDueDate, asOf: now),
+                for: approvedKidId
+            )
             chore.paused = false
         }
 
         snapshot.chores[index] = chore
         storedFamilyData[familyId] = snapshot
+        return approvedDueDate
     }
 
     private func nextStoredDueDate(for frequency: Chore.Frequency, from current: Date, asOf now: Date) -> Date {

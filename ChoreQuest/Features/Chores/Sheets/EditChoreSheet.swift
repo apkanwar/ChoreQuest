@@ -29,7 +29,7 @@ struct EditChoreSheet: View {
             .background(Color(.systemGroupedBackground))
             .onAppear {
                 if draft.dueDate < minDueDate {
-                    draft.dueDate = minDueDate
+                    draft.resetAllDueDates(to: minDueDate)
                 }
             }
             .onChange(of: draft.rewardStars) {
@@ -50,7 +50,15 @@ private extension EditChoreSheet {
     var detailsSection: some View {
         Section("Details") {
             TextField("Chore name", text: $draft.name)
-            DatePicker("Due date", selection: $draft.dueDate, in: minDueDate..., displayedComponents: .date)
+            DatePicker(
+                "Due date",
+                selection: Binding(
+                    get: { draft.dueDate },
+                    set: { draft.resetAllDueDates(to: $0) }
+                ),
+                in: minDueDate...,
+                displayedComponents: .date
+            )
             Picker("Frequency", selection: $draft.frequency) {
                 ForEach(Chore.Frequency.allCases) { freq in
                     Text(freq.displayName).tag(freq)
@@ -79,7 +87,7 @@ private extension EditChoreSheet {
 
             if !draft.assignedTo.isEmpty {
                 Button("Clear Selection") {
-                    draft.assignedTo.removeAll()
+                    draft.setAssignedUserIds([])
                 }
                 .tint(.red)
             }
@@ -185,7 +193,9 @@ private extension EditChoreSheet {
         }
         ToolbarItem(placement: .confirmationAction) {
             Button("Save") {
-                viewModel.update(draft)
+                var updatedDraft = draft
+                updatedDraft.resetAllDueDates(to: updatedDraft.dueDate)
+                viewModel.update(updatedDraft)
                 dismiss()
             }
         }

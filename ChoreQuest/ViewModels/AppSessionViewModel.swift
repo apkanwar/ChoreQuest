@@ -45,6 +45,8 @@ final class AppSessionViewModel: ObservableObject {
     private let choresViewModel: ChoresViewModel
     private let rewardsViewModel: RewardsViewModel
     private let pushService: PushNotificationService
+    private let shouldBootstrapOnInit: Bool
+    private let shouldProcessOverdueChoresAutomatically: Bool
 
     private var cancellables = Set<AnyCancellable>()
     private var isSyncSuspended = false
@@ -61,7 +63,9 @@ final class AppSessionViewModel: ObservableObject {
         familyViewModel: FamilyViewModel,
         choresViewModel: ChoresViewModel,
         rewardsViewModel: RewardsViewModel,
-        pushService: PushNotificationService = .shared
+        pushService: PushNotificationService = .shared,
+        shouldBootstrapOnInit: Bool = true,
+        shouldProcessOverdueChoresAutomatically: Bool = true
     ) {
         self.init(
             authService: AuthServiceFactory.make(),
@@ -70,7 +74,9 @@ final class AppSessionViewModel: ObservableObject {
             familyViewModel: familyViewModel,
             choresViewModel: choresViewModel,
             rewardsViewModel: rewardsViewModel,
-            pushService: pushService
+            pushService: pushService,
+            shouldBootstrapOnInit: shouldBootstrapOnInit,
+            shouldProcessOverdueChoresAutomatically: shouldProcessOverdueChoresAutomatically
         )
     }
 
@@ -81,7 +87,9 @@ final class AppSessionViewModel: ObservableObject {
         familyViewModel: FamilyViewModel,
         choresViewModel: ChoresViewModel,
         rewardsViewModel: RewardsViewModel,
-        pushService: PushNotificationService = .shared
+        pushService: PushNotificationService = .shared,
+        shouldBootstrapOnInit: Bool = true,
+        shouldProcessOverdueChoresAutomatically: Bool = true
     ) {
         self.authService = authService
         self.firestoreService = firestoreService
@@ -90,7 +98,11 @@ final class AppSessionViewModel: ObservableObject {
         self.choresViewModel = choresViewModel
         self.rewardsViewModel = rewardsViewModel
         self.pushService = pushService
-        Task { await bootstrap() }
+        self.shouldBootstrapOnInit = shouldBootstrapOnInit
+        self.shouldProcessOverdueChoresAutomatically = shouldProcessOverdueChoresAutomatically
+        if shouldBootstrapOnInit {
+            Task { await bootstrap() }
+        }
         setUpSync()
     }
 
@@ -386,6 +398,7 @@ final class AppSessionViewModel: ObservableObject {
                 kidUid: profile.id,
                 choreId: chore.id,
                 choreName: chore.name,
+                assignmentDueDate: chore.dueDate(for: profile.id),
                 rewardStars: chore.rewardStars,
                 storagePath: storagePath,
                 photoURL: downloadURL.absoluteString
@@ -950,7 +963,9 @@ private extension AppSessionViewModel {
                     }
                 }
                 self.isSyncSuspended = false
-                Task { await self.processOverdueChores() }
+                if self.shouldProcessOverdueChoresAutomatically {
+                    Task { await self.processOverdueChores() }
+                }
             }
         } catch {
             handle(error)
@@ -1044,20 +1059,76 @@ private extension AppSessionViewModel {
 
         switch chore.frequency {
         case .once:
-            if chore.paused {
-                chore.paused = false
-                choresViewModel.update(chore)
+            if !chore.isAssigned(to: entry.kidId) {
+                chore.addAssignee(entry.kidId, dueDate: entry.assignmentDueDate ?? chore.dueDate)
             }
+            chore.paused = false
+            choresViewModel.update(chore)
         case .daily:
-            chore.dueDate = Calendar.current.date(byAdding: .day, value: -1, to: chore.dueDate) ?? chore.dueDate
+            let restoredDueDate = entry.assignmentDueDate
+                ?? chore.dueDate(for: entry.kidId).map { previousDueDate(for: .daily, from: $0) }
+                ?? previousDueDate(for: .daily, from: chore.dueDate)
+            if chore.isAssigned(to: entry.kidId) {
+                chore.setDueDate(restoredDueDate, for: entry.kidId)
+            } else {
+                chore.addAssignee(entry.kidId, dueDate: restoredDueDate)
+            }
             choresViewModel.update(chore)
         case .weekly:
-            chore.dueDate = Calendar.current.date(byAdding: .day, value: -7, to: chore.dueDate) ?? chore.dueDate
+            let restoredDueDate = entry.assignmentDueDate
+                ?? chore.dueDate(for: entry.kidId).map { previousDueDate(for: .weekly, from: $0) }
+                ?? previousDueDate(for: .weekly, from: chore.dueDate)
+            if chore.isAssigned(to: entry.kidId) {
+                chore.setDueDate(restoredDueDate, for: entry.kidId)
+            } else {
+                chore.addAssignee(entry.kidId, dueDate: restoredDueDate)
+            }
             choresViewModel.update(chore)
         case .monthly:
-            chore.dueDate = Calendar.current.date(byAdding: .month, value: -1, to: chore.dueDate) ?? chore.dueDate
+            let restoredDueDate = entry.assignmentDueDate
+                ?? chore.dueDate(for: entry.kidId).map { previousDueDate(for: .monthly, from: $0) }
+                ?? previousDueDate(for: .monthly, from: chore.dueDate)
+            if chore.isAssigned(to: entry.kidId) {
+                chore.setDueDate(restoredDueDate, for: entry.kidId)
+            } else {
+                chore.addAssignee(entry.kidId, dueDate: restoredDueDate)
+            }
             choresViewModel.update(chore)
         }
+    }
+
+    private func previousDueDate(for frequency: Chore.Frequency, from current: Date) -> Date {
+        let calendar = Calendar.current
+        switch frequency {
+        case .daily:
+            return calendar.date(byAdding: .day, value: -1, to: current) ?? current
+        case .weekly:
+            return calendar.date(byAdding: .day, value: -7, to: current) ?? current
+        case .monthly:
+            return calendar.date(byAdding: .month, value: -1, to: current) ?? current
+        case .once:
+            return current
+        }
+    }
+
+    private func nextDueDate(for frequency: Chore.Frequency, from current: Date, relativeTo today: Date) -> Date {
+        guard frequency != .once else { return current }
+
+        let calendar = Calendar.current
+        var candidate = current
+        while calendar.startOfDay(for: candidate) < today {
+            switch frequency {
+            case .daily:
+                candidate = calendar.date(byAdding: .day, value: 1, to: candidate) ?? candidate
+            case .weekly:
+                candidate = calendar.date(byAdding: .day, value: 7, to: candidate) ?? candidate
+            case .monthly:
+                candidate = calendar.date(byAdding: .month, value: 1, to: candidate) ?? candidate
+            case .once:
+                break
+            }
+        }
+        return candidate
     }
 
     private func registerPushNotificationsIfNeeded() {
@@ -1096,67 +1167,60 @@ private extension AppSessionViewModel {
 
         for chore in chores {
             if chore.paused { continue }
-            // Consider overdue if due date is strictly before today (end of due day has passed)
-            if Calendar.current.startOfDay(for: chore.dueDate) < today {
-                // Apply penalty to each assigned kid and write history entries
-                for kidId in chore.assignedTo {
-                    let penalty = -chore.punishmentStars
-                    // Deduct punishment stars and reflect the change locally so subsequent syncs don't restore the old value.
-                    let appliedPenalty: Int
-                    do {
-                        appliedPenalty = try await self.firestoreService.updateKidStars(
-                            kidId: kidId,
-                            delta: penalty,
-                            familyId: familyId
-                        )
-                    } catch {
-                        continue
-                    }
+            let overdueAssignees = chore.assignees.filter {
+                Calendar.current.startOfDay(for: $0.dueDate) < today
+            }
+            guard !overdueAssignees.isEmpty else { continue }
 
-                    guard appliedPenalty != 0 else { continue }
+            var updated = chore
 
-                    await MainActor.run {
-                        self.familyViewModel.addStars(toKidId: kidId, delta: appliedPenalty)
-                    }
-
-                    // Add history entry for missed chore
-                    let dueText = DateFormatter.localizedString(from: chore.dueDate, dateStyle: .medium, timeStyle: .none)
-                    let entry = HistoryEntry(
-                        type: .choreMissed,
-                        kidId: kidId,
-                        title: chore.name,
-                        icon: chore.icon,
-                        amount: appliedPenalty,
-                        choreId: chore.id,
-                        note: "Missed due on \(dueText)"
+            for assignee in overdueAssignees {
+                let penalty = -chore.punishmentStars
+                let appliedPenalty: Int
+                do {
+                    appliedPenalty = try await self.firestoreService.updateKidStars(
+                        kidId: assignee.userId,
+                        delta: penalty,
+                        familyId: familyId
                     )
-                    do { try await self.firestoreService.addHistoryEntry(entry, familyId: familyId) } catch { /* non-fatal */ }
+                } catch {
+                    continue
                 }
 
-                // Reschedule or delete the chore
+                if appliedPenalty != 0 {
+                    await MainActor.run {
+                        self.familyViewModel.addStars(toKidId: assignee.userId, delta: appliedPenalty)
+                    }
+                }
+
+                let dueText = DateFormatter.localizedString(from: assignee.dueDate, dateStyle: .medium, timeStyle: .none)
+                let entry = HistoryEntry(
+                    type: .choreMissed,
+                    kidId: assignee.userId,
+                    title: chore.name,
+                    icon: chore.icon,
+                    amount: appliedPenalty,
+                    choreId: chore.id,
+                    note: "Missed due on \(dueText)"
+                )
+                do { try await self.firestoreService.addHistoryEntry(entry, familyId: familyId) } catch { /* non-fatal */ }
+
                 switch chore.frequency {
                 case .once:
-                    await MainActor.run { self.choresViewModel.remove(chore) }
+                    updated.removeAssignee(assignee.userId)
                 case .daily, .weekly, .monthly:
-                    var nextDate = chore.dueDate
-                    let cal = Calendar.current
-                    // Advance until not overdue anymore
-                    while cal.startOfDay(for: nextDate) < today {
-                        switch chore.frequency {
-                        case .daily:
-                            nextDate = cal.date(byAdding: .day, value: 1, to: nextDate) ?? nextDate
-                        case .weekly:
-                            nextDate = cal.date(byAdding: .day, value: 7, to: nextDate) ?? nextDate
-                        case .monthly:
-                            nextDate = cal.date(byAdding: .month, value: 1, to: nextDate) ?? nextDate
-                        case .once:
-                            break // handled above
-                        }
-                    }
-                    var updated = chore
-                    updated.dueDate = nextDate
-                    await MainActor.run { self.choresViewModel.update(updated) }
+                    updated.setDueDate(
+                        nextDueDate(for: chore.frequency, from: assignee.dueDate, relativeTo: today),
+                        for: assignee.userId
+                    )
                 }
+            }
+
+            switch updated.frequency {
+            case .once where updated.assignees.isEmpty:
+                await MainActor.run { self.choresViewModel.remove(chore) }
+            default:
+                await MainActor.run { self.choresViewModel.update(updated) }
             }
         }
     }
@@ -1216,7 +1280,9 @@ extension AppSessionViewModel {
             familyViewModel: familyVM,
             choresViewModel: choresVM,
             rewardsViewModel: rewardsVM,
-            pushService: PushNotificationService(authService: auth, firestoreService: MockFirestoreService.shared)
+            pushService: PushNotificationService(authService: auth, firestoreService: MockFirestoreService.shared),
+            shouldBootstrapOnInit: false,
+            shouldProcessOverdueChoresAutomatically: false
         )
         let family = Family(id: "fam-preview", name: familyName, ownerId: user.id, inviteCode: "PREVIEW", createdAt: Date())
         let profile = UserProfile(id: user.id, displayName: user.displayName ?? "Parent", role: .parent, familyId: family.id, createdAt: Date())
@@ -1242,7 +1308,9 @@ extension AppSessionViewModel {
             familyViewModel: familyVM,
             choresViewModel: choresVM,
             rewardsViewModel: rewardsVM,
-            pushService: PushNotificationService(authService: auth, firestoreService: MockFirestoreService.shared)
+            pushService: PushNotificationService(authService: auth, firestoreService: MockFirestoreService.shared),
+            shouldBootstrapOnInit: false,
+            shouldProcessOverdueChoresAutomatically: false
         )
         // For kid preview, reuse the same family id to mirror a shared family.
         let family = Family(id: "fam-preview", name: familyName, ownerId: "parent-preview", inviteCode: "PREVIEW", createdAt: Date())
@@ -1253,6 +1321,29 @@ extension AppSessionViewModel {
             session.state = .kid(profile)
         }
         return session
+    }
+
+    func loadSessionForTesting(_ user: AuthenticatedUser) async {
+        await loadSession(for: user)
+    }
+
+    func processOverdueChoresForTesting() async {
+        await processOverdueChores()
+    }
+
+    func installParentSessionForTesting(profile: UserProfile, snapshot: FamilyDataSnapshot) {
+        self.isSyncSuspended = true
+        self.profile = profile
+        self.currentFamily = snapshot.family
+        self.familyViewModel.replaceKids(snapshot.kids)
+        self.familyViewModel.replaceParents(snapshot.parents)
+        self.choresViewModel.replace(chores: snapshot.chores)
+        self.choresViewModel.replaceAvailableKids(with: snapshot.kids)
+        self.rewardsViewModel.replace(rewards: snapshot.rewards)
+        self.lastChoreAssignments = Dictionary(
+            uniqueKeysWithValues: snapshot.chores.map { ($0.id, Set($0.assignedTo)) }
+        )
+        self.state = .parent(profile)
     }
 }
 

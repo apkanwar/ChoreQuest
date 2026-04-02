@@ -112,12 +112,12 @@ private extension FamilyViewModel {
 
             if selectedChoreIDs.contains(chore.id) {
                 if assignees.insert(kidId).inserted {
-                    updatedChore.assignedTo = choresViewModel.orderedAssigneeIds(from: assignees)
+                    updatedChore.setAssignedUserIds(choresViewModel.orderedAssigneeIds(from: assignees))
                     choresViewModel.update(updatedChore)
                 }
             } else {
                 if assignees.remove(kidId) != nil {
-                    updatedChore.assignedTo = choresViewModel.orderedAssigneeIds(from: assignees)
+                    updatedChore.setAssignedUserIds(choresViewModel.orderedAssigneeIds(from: assignees))
                     choresViewModel.update(updatedChore)
                 }
             }

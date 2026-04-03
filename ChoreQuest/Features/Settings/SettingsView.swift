@@ -8,9 +8,6 @@ struct SettingsView: View {
     @State private var familyNameDraft: String = ""
     @State private var showToast: Bool = false
     @State private var toastMessage: String = ""
-
-    @State private var latestKidInviteCode: String?
-    @State private var latestParentInviteCode: String?
     
     @State private var showLeaveAlert = false
     @State private var leaveWarningMessage = ""
@@ -23,9 +20,6 @@ struct SettingsView: View {
                 accountSection
                 familySection
                 if session.currentFamily != nil && session.profile?.role == .parent {
-                    invitesSection
-                }
-                if session.currentFamily != nil && session.profile?.role == .parent {
                     vacationSection
                 }
                 aboutSection
@@ -34,15 +28,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .interactiveDismissDisabled(session.isProcessing)
-            .onAppear {
-                syncDrafts()
-                Task {
-                    if session.currentFamily != nil {
-                        await refreshLatestInvite(role: .kid)
-                        await refreshLatestInvite(role: .parent)
-                    }
-                }
-            }
+            .onAppear { syncDrafts() }
             .onChange(of: session.profile) { syncDrafts() }
             .onChange(of: session.currentFamily) { syncDrafts() }
             .onChange(of: session.state) { newState in
@@ -193,90 +179,6 @@ private extension SettingsView {
             }
         }
     }
-
-    var invitesSection: some View {
-        Section("Invites") {
-            // Kid invite row
-            HStack {
-                Button {
-                    Task { await createInvite(role: .kid) }
-                } label: {
-                    Label("Create Kid Invite", systemImage: "person.2.badge.key")
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .layoutPriority(1)
-                }
-                .buttonStyle(.borderless)
-                Spacer()
-                HStack(spacing: 8) {
-                    if let code = latestKidInviteCode {
-                        Text(code)
-                            .font(.monospaced(.body)())
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    } else {
-                        Text("")
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    Button {
-                        guard let code = latestKidInviteCode else { return }
-                        copyInviteCode(code)
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.subheadline)
-                            .frame(width: 28, height: 28)
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(latestKidInviteCode == nil)
-                    .background(Color(.systemGray5))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-            }
-
-            // Parent invite row
-            HStack {
-                Button {
-                    Task { await createInvite(role: .parent) }
-                } label: {
-                    Label("Create Parent Invite", systemImage: "person.badge.key")
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .layoutPriority(1)
-                }
-                .buttonStyle(.borderless)
-                Spacer()
-                HStack(spacing: 8) {
-                    if let code = latestParentInviteCode {
-                        Text(code)
-                            .font(.monospaced(.body)())
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    } else {
-                        Text("")
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    Button {
-                        guard let code = latestParentInviteCode else { return }
-                        copyInviteCode(code)
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.subheadline)
-                            .frame(width: 28, height: 28)
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(latestParentInviteCode == nil)
-                    .background(Color(.systemGray5))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-            }
-        }
-    }
 }
 
 private extension SettingsView {
@@ -346,54 +248,6 @@ private extension SettingsView {
             withAnimation(.easeInOut(duration: 0.25)) {
                 showToast = false
             }
-        }
-    }
-
-    func createInvite(role: UserRole) async {
-        guard let familyId = session.currentFamily?.id else { return }
-        do {
-            let invite = try await sessionCreateInvite(familyId: familyId, role: role)
-            await MainActor.run {
-                switch role {
-                case .kid: latestKidInviteCode = invite.code
-                case .parent: latestParentInviteCode = invite.code
-                }
-                showConfirmation("Invite created")
-            }
-        } catch {
-            await MainActor.run { toastMessage = error.localizedDescription; showToast = true }
-        }
-    }
-    
-    func refreshLatestInvite(role: UserRole) async {
-        guard let familyId = session.currentFamily?.id else { return }
-        do {
-            let invite = try await sessionFetchLatestInviteProxy(familyId: familyId, role: role)
-            await MainActor.run {
-                switch role {
-                case .kid: latestKidInviteCode = invite?.code
-                case .parent: latestParentInviteCode = invite?.code
-                }
-            }
-        } catch {
-            await MainActor.run { toastMessage = error.localizedDescription; showToast = true }
-        }
-    }
-    
-    func sessionCreateInvite(familyId: String, role: UserRole) async throws -> FamilyInvite {
-        try await sessionCreateInviteProxy(familyId: familyId, role: role)
-    }
-    
-    func copyInviteCode(_ code: String) {
-        #if canImport(UIKit)
-        UIPasteboard.general.string = code
-        #endif
-        toastMessage = "Copied"
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
-            showToast = true
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            withAnimation(.easeInOut(duration: 0.25)) { showToast = false }
         }
     }
 

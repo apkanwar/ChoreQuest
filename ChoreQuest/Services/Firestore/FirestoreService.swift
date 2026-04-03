@@ -18,7 +18,6 @@ protocol FirestoreService {
     func fetchWalletTopUpRecord(familyId: String, topUpId: String) async throws -> WalletTopUpRecord?
     func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem]
     func fetchGiftCardVaultItems(familyId: String, userId: String, role: UserRole) async throws -> [GiftCardVaultItem]
-    func fetchLatestInvite(familyId: String, role: UserRole) async throws -> FamilyInvite?
     func fetchUserRoleInFamily(familyId: String, userId: String) async throws -> UserRole?
 
     func updateFamilyName(familyId: String, name: String) async throws
@@ -498,33 +497,6 @@ final class FirebaseFirestoreService: FirestoreService {
             try? decodeGiftCardVaultItem(id: document.documentID, data: document.data())
         }
         .sorted { $0.deliveredAt > $1.deliveredAt }
-    }
-
-    func fetchLatestInvite(familyId: String, role: UserRole) async throws -> FamilyInvite? {
-        let invitesRef = db.collection(Collection.families).document(familyId).collection(Collection.invites)
-        // Query latest by createdAt desc and filter for role in client to avoid index issues
-        let snap = try await invitesRef.order(by: "createdAt", descending: true).limit(to: 10).getDocuments()
-        for doc in snap.documents {
-            let data = doc.data()
-            let roleRaw = data["role"] as? String
-            guard roleRaw == role.rawValue else { continue }
-            // Build FamilyInvite from snapshot
-            let code = data["code"] as? String ?? ""
-            let createdAt = (data["createdAt"] as? Timestamp)?.dateValue()
-            let maxUses = data["maxUses"] as? Int
-            let usedCount = data["usedCount"] as? Int ?? 0
-            let invite = FamilyInvite(
-                id: doc.documentID,
-                familyId: familyId,
-                code: code,
-                role: role,
-                createdAt: createdAt,
-                maxUses: maxUses,
-                usedCount: usedCount
-            )
-            return invite
-        }
-        return nil
     }
 
     func fetchUserRoleInFamily(familyId: String, userId: String) async throws -> UserRole? {
@@ -2000,15 +1972,6 @@ final class MockFirestoreService: FirestoreService {
                 .filter { $0.kidId == userId }
                 .sorted { $0.deliveredAt > $1.deliveredAt }
         }
-    }
-
-    func fetchLatestInvite(familyId: String, role: UserRole) async throws -> FamilyInvite? {
-        let candidates = storedInvitesByCode.values
-            .filter { $0.familyId == familyId && $0.role == role }
-            .sorted { (a, b) in
-                (a.createdAt ?? .distantPast) > (b.createdAt ?? .distantPast)
-            }
-        return candidates.first
     }
 
     func fetchUserRoleInFamily(familyId: String, userId: String) async throws -> UserRole? {

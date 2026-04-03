@@ -57,7 +57,7 @@ struct ParentWalletView: View {
 
     let showsDismissButton: Bool
 
-    @State private var isPresentingTopUp = false
+    @State private var isShowingTopUp = false
     @State private var isLoadingPaymentMethods = false
 #if canImport(StripePaymentSheet)
     @State private var customerSheet: CustomerSheet?
@@ -89,7 +89,7 @@ struct ParentWalletView: View {
             .refreshable {
                 await session.refreshFamilyFromServer()
             }
-            .sheet(isPresented: $isPresentingTopUp) {
+            .navigationDestination(isPresented: $isShowingTopUp) {
                 WalletTopUpSheet()
                     .environmentObject(session)
             }
@@ -104,7 +104,7 @@ private extension ParentWalletView {
                 Text("\(walletAmountString(fromMinor: session.familyWallet.availableMinor, currencyCode: session.familyWallet.currencyCode)) \(session.familyWallet.currencyCode)")
                     .font(.system(size: 34, weight: .bold, design: .rounded))
                 Button {
-                    isPresentingTopUp = true
+                    isShowingTopUp = true
                 } label: {
                     Text("Add Funds")
                         .frame(maxWidth: .infinity)

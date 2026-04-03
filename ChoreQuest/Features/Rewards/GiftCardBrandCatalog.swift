@@ -94,6 +94,30 @@ enum GiftCardCatalog {
             minValueMinor: 500,
             maxValueMinor: 10_000,
             allowedValuesMinor: defaultRewardAmountsMinor
+        ),
+        GiftCardCatalogItem(
+            provider: defaultProvider,
+            brandCode: "itunesca",
+            displayName: "Apple Gift Card",
+            brandImageURL: nil,
+            fallbackIcon: "📱",
+            countryCode: defaultCountryCode,
+            currencyCode: defaultCurrencyCode,
+            minValueMinor: 500,
+            maxValueMinor: 10_000,
+            allowedValuesMinor: defaultRewardAmountsMinor
+        ),
+        GiftCardCatalogItem(
+            provider: .manual,
+            brandCode: "roblox-manual",
+            displayName: "Roblox",
+            brandImageURL: nil,
+            fallbackIcon: "🎮",
+            countryCode: defaultCountryCode,
+            currencyCode: defaultCurrencyCode,
+            minValueMinor: 500,
+            maxValueMinor: 10_000,
+            allowedValuesMinor: defaultRewardAmountsMinor
         )
     ]
 
@@ -182,6 +206,12 @@ enum GiftCardCatalog {
         }
         if normalizedBrand.contains("subway") {
             return "🥪"
+        }
+        if normalizedBrand.contains("apple") {
+            return "📱"
+        }
+        if normalizedBrand.contains("roblox") {
+            return "🎮"
         }
         if normalizedBrand.contains("mcdon") {
             return "🍔"

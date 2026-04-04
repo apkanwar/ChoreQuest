@@ -2,9 +2,12 @@ import SwiftUI
 
 struct EditChoreSheet: View {
     @ObservedObject var viewModel: ChoresViewModel
+    @EnvironmentObject private var session: AppSessionViewModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var draft: Chore
+    @State private var isPresentingPredefinedChorePicker = false
+    @State private var isLoadingPredefinedChores = false
     @FocusState private var emojiFieldFocused: Bool
 
     private let icons = ["🧹","🛏️","🗑️","📚","🧺","🍽️","🧼","🧽"]
@@ -38,6 +41,17 @@ struct EditChoreSheet: View {
             .onChange(of: draft.punishmentStars) {
                 draft.punishmentStars = min(max(draft.punishmentStars, 0), 500)
             }
+            .sheet(isPresented: $isPresentingPredefinedChorePicker) {
+                PredefinedChorePickerSheet(
+                    templates: viewModel.predefinedChores,
+                    selectedTemplate: selectedPredefinedChore
+                ) { template in
+                    apply(template)
+                }
+            }
+            .task {
+                await refreshPredefinedChoresIfNeeded()
+            }
         }
     }
 }
@@ -49,7 +63,7 @@ private extension EditChoreSheet {
 
     var detailsSection: some View {
         Section("Details") {
-            TextField("Chore name", text: $draft.name)
+            choreNameField
             DatePicker(
                 "Due date",
                 selection: Binding(
@@ -67,6 +81,33 @@ private extension EditChoreSheet {
             Toggle("Paused", isOn: $draft.paused)
             iconPicker
         }
+    }
+
+    var choreNameField: some View {
+        TextField("Chore name", text: $draft.name)
+            .padding(.trailing, isLoadingPredefinedChores ? 44 : 24)
+            .overlay(alignment: .trailing) {
+                predefinedChorePickerButton
+            }
+    }
+
+    var predefinedChorePickerButton: some View {
+        Button {
+            isPresentingPredefinedChorePicker = true
+        } label: {
+            HStack(spacing: 6) {
+                if isLoadingPredefinedChores {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Choose predefined chore")
     }
 
     var assigneesSection: some View {
@@ -147,7 +188,7 @@ private extension EditChoreSheet {
     }
 
     var rewardSection: some View {
-        Section("Rewards & Consequences") {
+        Section("Rewards & Penalties") {
             LabeledContent("Reward") {
                 HStack(spacing: 8) {
                     TextField("0", value: $draft.rewardStars, format: .number)
@@ -160,7 +201,7 @@ private extension EditChoreSheet {
                         .foregroundStyle(.secondary)
                 }
             }
-            LabeledContent("Punishment") {
+            LabeledContent("Penalty") {
                 HStack(spacing: 8) {
                     TextField("0", value: $draft.punishmentStars, format: .number)
                         .multilineTextAlignment(.trailing)
@@ -186,7 +227,7 @@ private extension EditChoreSheet {
         }
     }
 
-        @ToolbarContentBuilder
+    @ToolbarContentBuilder
     var toolbar: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
             Button("Cancel") { dismiss() }
@@ -200,6 +241,24 @@ private extension EditChoreSheet {
             }
         }
     }
+
+    var selectedPredefinedChore: PredefinedChoreTemplate? {
+        viewModel.predefinedChores.first { template in
+            template.matches(name: draft.name, icon: draft.icon)
+        }
+    }
+
+    func refreshPredefinedChoresIfNeeded() async {
+        isLoadingPredefinedChores = true
+        let templates = await session.fetchPredefinedChores()
+        viewModel.replacePredefinedChores(with: templates)
+        isLoadingPredefinedChores = false
+    }
+
+    func apply(_ template: PredefinedChoreTemplate) {
+        draft.name = template.name
+        draft.icon = template.icon
+    }
 }
 
 #if DEBUG
@@ -212,5 +271,6 @@ private extension EditChoreSheet {
             Kid(id: "kid-3", name: "Sunny")
         ])
     )
+    .environmentObject(AppSessionViewModel.previewParentSession())
 }
 #endif

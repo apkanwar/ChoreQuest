@@ -6,13 +6,16 @@ final class ChoresViewModel: ObservableObject {
 
     @Published private(set) var chores: [Chore]
     @Published private(set) var availableKids: [Kid]
+    @Published private(set) var predefinedChores: [PredefinedChoreTemplate]
 
     init(
         chores: [Chore] = [],
-        availableKids: [Kid] = []
+        availableKids: [Kid] = [],
+        predefinedChores: [PredefinedChoreTemplate] = PredefinedChoreTemplate.fallbackItems
     ) {
         self.chores = chores
         self.availableKids = availableKids
+        self.predefinedChores = predefinedChores
     }
 
     func replace(chores: [Chore]) {
@@ -23,6 +26,10 @@ final class ChoresViewModel: ObservableObject {
 
     func replaceAvailableKids(with kids: [Kid]) {
         availableKids = kids
+    }
+
+    func replacePredefinedChores(with templates: [PredefinedChoreTemplate]) {
+        predefinedChores = templates.isEmpty ? PredefinedChoreTemplate.fallbackItems : templates
     }
 
     func add(_ chore: Chore) {

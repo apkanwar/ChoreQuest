@@ -277,7 +277,7 @@ private extension ParentHistoryView {
             Picker("Type", selection: $selectedType) {
                 Text("Type").tag(HistoryType?.none)
                 Text("Chores").tag(Optional(HistoryType.choreCompleted))
-                Text("Punishments").tag(Optional(HistoryType.choreMissed))
+                Text("Penalties").tag(Optional(HistoryType.choreMissed))
                 Text("Rewards").tag(Optional(HistoryType.rewardRedeemed))
             }
             .pickerStyle(.menu)

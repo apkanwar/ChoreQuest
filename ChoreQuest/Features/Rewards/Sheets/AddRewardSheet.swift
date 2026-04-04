@@ -15,7 +15,7 @@ struct AddRewardSheet: View {
     @State private var details: String = ""
     @State private var icon: String = "🎁"
     @State private var loadedGiftCardItems: [GiftCardCatalogItem] = []
-    @State private var selectedGiftCardBrandId: String = GiftCardCatalog.previewItems.first?.id ?? ""
+    @State private var selectedGiftCardBrandId: String = ""
     @State private var selectedGiftCardValueMinor: Int? = GiftCardCatalog.defaultRewardAmountsMinor.first
     @State private var isLoadingGiftCardCatalog = false
     @FocusState private var emojiFieldFocused: Bool
@@ -186,14 +186,7 @@ private extension AddRewardSheet {
     }
 
     var giftCardItems: [GiftCardCatalogItem] {
-        loadedGiftCardItems.isEmpty ? fallbackGiftCardItems : loadedGiftCardItems
-    }
-
-    var fallbackGiftCardItems: [GiftCardCatalogItem] {
-        guard let walletCurrencyCode = GiftCardCatalog.supportedCurrencyCode(from: session.familyWallet.currencyCode) else {
-            return []
-        }
-        return GiftCardCatalog.fallbackItems(for: walletCurrencyCode)
+        loadedGiftCardItems
     }
 
     var selectedGiftCardBrand: GiftCardCatalogItem? {
@@ -209,7 +202,7 @@ private extension AddRewardSheet {
     }
 
     func giftCardValueOptions(for item: GiftCardCatalogItem) -> [Int] {
-        let configuredOptions = (item.allowedValuesMinor?.isEmpty == false ? item.allowedValuesMinor : GiftCardCatalog.defaultRewardAmountsMinor) ?? GiftCardCatalog.defaultRewardAmountsMinor
+        let configuredOptions = item.allowedValuesMinor ?? []
         return configuredOptions
             .filter { $0 >= item.minValueMinor && $0 <= item.maxValueMinor }
             .sorted()

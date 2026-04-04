@@ -186,19 +186,12 @@ private extension EditRewardSheet {
     }
 
     var giftCardItems: [GiftCardCatalogItem] {
-        var items = loadedGiftCardItems.isEmpty ? fallbackGiftCardItems : loadedGiftCardItems
+        var items = loadedGiftCardItems
         if let fallbackSelectedGiftCardItem,
            !items.contains(where: { $0.id == fallbackSelectedGiftCardItem.id }) {
             items.insert(fallbackSelectedGiftCardItem, at: 0)
         }
         return items
-    }
-
-    var fallbackGiftCardItems: [GiftCardCatalogItem] {
-        guard let walletCurrencyCode = GiftCardCatalog.supportedCurrencyCode(from: session.familyWallet.currencyCode) else {
-            return []
-        }
-        return GiftCardCatalog.fallbackItems(for: walletCurrencyCode)
     }
 
     var fallbackSelectedGiftCardItem: GiftCardCatalogItem? {
@@ -247,7 +240,7 @@ private extension EditRewardSheet {
     }
 
     func giftCardValueOptions(for item: GiftCardCatalogItem) -> [Int] {
-        let configuredOptions = (item.allowedValuesMinor?.isEmpty == false ? item.allowedValuesMinor : GiftCardCatalog.defaultRewardAmountsMinor) ?? GiftCardCatalog.defaultRewardAmountsMinor
+        let configuredOptions = item.allowedValuesMinor ?? []
         return configuredOptions
             .filter { $0 >= item.minValueMinor && $0 <= item.maxValueMinor }
             .sorted()

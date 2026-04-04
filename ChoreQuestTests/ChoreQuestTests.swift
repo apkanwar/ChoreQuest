@@ -474,6 +474,61 @@ struct ChoreQuestTests {
     }
 
     @Test
+    @MainActor
+    func loadFamilyDataLoadsConfiguredPredefinedChoresIntoChoresViewModel() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let configuredTemplates = [
+            PredefinedChoreTemplate(name: "Sweep Floor", icon: "🧹"),
+            PredefinedChoreTemplate(name: "Feed Pet", icon: "🐶"),
+        ]
+        service.configureMockPredefinedChores(configuredTemplates)
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Template Test", owner: parent)
+        let fixture = try await ParentSessionFixture.make(parent: parent, service: service)
+
+        await fixture.session.reloadFamilyDataForTesting(familyId: family.id)
+
+        #expect(fixture.choresViewModel.predefinedChores == configuredTemplates)
+    }
+
+    @Test
+    @MainActor
+    func predefinedChoreFetchUsesCacheAndFallsBackWhenBackendTemplatesAreEmpty() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let configuredTemplates = [
+            PredefinedChoreTemplate(name: "Feed Pet", icon: "🐶"),
+            PredefinedChoreTemplate(name: "Water Plants", icon: "🪴"),
+        ]
+        service.configureMockPredefinedChores(configuredTemplates)
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        _ = try await service.createFamily(named: "Template Cache Test", owner: parent)
+        let fixture = try await ParentSessionFixture.make(parent: parent, service: service)
+
+        let initialFetch = await fixture.session.fetchPredefinedChores(forceRefresh: true)
+        #expect(initialFetch == configuredTemplates)
+
+        service.configureMockPredefinedChores([])
+
+        let cachedFetch = await fixture.session.fetchPredefinedChores()
+        #expect(cachedFetch == configuredTemplates)
+
+        let refreshedFetch = await fixture.session.fetchPredefinedChores(forceRefresh: true)
+        #expect(refreshedFetch == PredefinedChoreTemplate.fallbackItems)
+    }
+
+    @Test
     func approvingRecurringChoreSubmissionOnlyAdvancesApprovedKidDueDate() async throws {
         let service = MockFirestoreService.shared
         service.resetForTesting()

@@ -52,6 +52,7 @@ final class AppSessionViewModel: ObservableObject {
     private var isSyncSuspended = false
     private var isProcessingOverdue = false
     private var lastChoreAssignments: [UUID: Set<String>] = [:]
+    private var cachedPredefinedChores: [PredefinedChoreTemplate]?
     private var cachedGiftCardCatalogByCurrency: [String: [GiftCardCatalogItem]] = [:]
 
     var shouldPresentGlobalErrorAlert: Bool {
@@ -541,6 +542,25 @@ final class AppSessionViewModel: ObservableObject {
         do { return try await firestoreService.fetchSubmissions(familyId: familyId) } catch { handle(error); return [] }
     }
 
+    func fetchPredefinedChores(forceRefresh: Bool = false) async -> [PredefinedChoreTemplate] {
+        if !forceRefresh,
+           let cachedPredefinedChores,
+           !cachedPredefinedChores.isEmpty {
+            return cachedPredefinedChores
+        }
+
+        do {
+            let fetchedItems = try await firestoreService.fetchPredefinedChores()
+            let resolvedItems = fetchedItems.isEmpty ? PredefinedChoreTemplate.fallbackItems : fetchedItems
+            cachedPredefinedChores = resolvedItems
+            return resolvedItems
+        } catch {
+            let fallbackItems = PredefinedChoreTemplate.fallbackItems
+            cachedPredefinedChores = fallbackItems
+            return fallbackItems
+        }
+    }
+
     func fetchGiftCardCatalog(forceRefresh: Bool = false) async -> [GiftCardCatalogItem] {
         guard let walletCurrencyCode = GiftCardCatalog.supportedCurrencyCode(from: familyWallet.currencyCode) else {
             return []
@@ -555,17 +575,14 @@ final class AppSessionViewModel: ObservableObject {
             let matchingItems = fetchedItems.filter {
                 GiftCardCatalog.supportedCurrencyCode(from: $0.currencyCode) == walletCurrencyCode
             }
-            let resolvedItems = matchingItems.isEmpty ? GiftCardCatalog.fallbackItems(for: walletCurrencyCode) : matchingItems
-            if !resolvedItems.isEmpty {
-                cachedGiftCardCatalogByCurrency[walletCurrencyCode] = resolvedItems
+            if !matchingItems.isEmpty {
+                cachedGiftCardCatalogByCurrency[walletCurrencyCode] = matchingItems
+            } else {
+                cachedGiftCardCatalogByCurrency.removeValue(forKey: walletCurrencyCode)
             }
-            return resolvedItems
+            return matchingItems
         } catch {
-            let fallbackItems = GiftCardCatalog.fallbackItems(for: walletCurrencyCode)
-            if !fallbackItems.isEmpty {
-                cachedGiftCardCatalogByCurrency[walletCurrencyCode] = fallbackItems
-            }
-            return fallbackItems
+            return cachedGiftCardCatalogByCurrency[walletCurrencyCode] ?? []
         }
     }
 
@@ -922,6 +939,9 @@ private extension AppSessionViewModel {
         do {
             let currentProfile = self.profile
             let snapshot = try await firestoreService.fetchFamilySnapshot(familyId: familyId)
+            let predefinedChores = currentProfile?.role == .parent
+                ? await fetchPredefinedChores()
+                : PredefinedChoreTemplate.fallbackItems
             let walletSnapshot: FamilyWalletSnapshot
             if currentProfile?.role == .parent {
                 walletSnapshot = try await firestoreService.fetchFamilyWalletSnapshot(familyId: familyId)
@@ -944,6 +964,7 @@ private extension AppSessionViewModel {
                 self.familyViewModel.replaceParents(snapshot.parents)
                 self.choresViewModel.replace(chores: snapshot.chores)
                 self.choresViewModel.replaceAvailableKids(with: snapshot.kids)
+                self.choresViewModel.replacePredefinedChores(with: predefinedChores)
                 self.lastChoreAssignments = Dictionary(
                     uniqueKeysWithValues: snapshot.chores.map { ($0.id, Set($0.assignedTo)) }
                 )
@@ -984,11 +1005,13 @@ private extension AppSessionViewModel {
         familyViewModel.replaceParents([])
         choresViewModel.replace(chores: [])
         choresViewModel.replaceAvailableKids(with: [])
+        choresViewModel.replacePredefinedChores(with: PredefinedChoreTemplate.fallbackItems)
         rewardsViewModel.replace(rewards: [])
         familyWallet = .empty
         walletLedger = []
         giftCardVaultItems = []
         lastChoreAssignments = [:]
+        cachedPredefinedChores = nil
         cachedGiftCardCatalogByCurrency = [:]
     }
 
@@ -1327,6 +1350,10 @@ extension AppSessionViewModel {
         await loadSession(for: user)
     }
 
+    func reloadFamilyDataForTesting(familyId: String) async {
+        await loadFamilyData(familyId: familyId)
+    }
+
     func processOverdueChoresForTesting() async {
         await processOverdueChores()
     }
@@ -1339,6 +1366,7 @@ extension AppSessionViewModel {
         self.familyViewModel.replaceParents(snapshot.parents)
         self.choresViewModel.replace(chores: snapshot.chores)
         self.choresViewModel.replaceAvailableKids(with: snapshot.kids)
+        self.choresViewModel.replacePredefinedChores(with: cachedPredefinedChores ?? PredefinedChoreTemplate.fallbackItems)
         self.rewardsViewModel.replace(rewards: snapshot.rewards)
         self.lastChoreAssignments = Dictionary(
             uniqueKeysWithValues: snapshot.chores.map { ($0.id, Set($0.assignedTo)) }

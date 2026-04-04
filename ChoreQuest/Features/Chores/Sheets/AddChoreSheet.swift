@@ -5,6 +5,7 @@ import AppKit
 
 struct AddChoreSheet: View {
     @ObservedObject var viewModel: ChoresViewModel
+    @EnvironmentObject private var session: AppSessionViewModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var name: String = ""
@@ -14,6 +15,8 @@ struct AddChoreSheet: View {
     @State private var punishmentStars: Int = 5
     @State private var frequency: Chore.Frequency = .daily
     @State private var icon: String = "🧹"
+    @State private var isPresentingPredefinedChorePicker = false
+    @State private var isLoadingPredefinedChores = false
     @FocusState private var emojiFieldFocused: Bool
 
     private let icons = ["🧹","🛏️","🗑️","📚","🧺","🍽️","🧼","🧽"]
@@ -41,6 +44,17 @@ struct AddChoreSheet: View {
             .onChange(of: punishmentStars) {
                 punishmentStars = min(max(punishmentStars, 0), 500)
             }
+            .sheet(isPresented: $isPresentingPredefinedChorePicker) {
+                PredefinedChorePickerSheet(
+                    templates: viewModel.predefinedChores,
+                    selectedTemplate: selectedPredefinedChore
+                ) { template in
+                    apply(template)
+                }
+            }
+            .task {
+                await refreshPredefinedChoresIfNeeded()
+            }
         }
     }
 }
@@ -52,7 +66,7 @@ private extension AddChoreSheet {
 
     var detailsSection: some View {
         Section("Details") {
-            TextField("Chore name", text: $name)
+            choreNameField
             DatePicker("Due date", selection: $dueDate, in: minDueDate..., displayedComponents: .date)
             Picker("Frequency", selection: $frequency) {
                 ForEach(Chore.Frequency.allCases) { freq in
@@ -61,6 +75,33 @@ private extension AddChoreSheet {
             }
             iconPicker
         }
+    }
+
+    var choreNameField: some View {
+        TextField("Chore name", text: $name)
+            .padding(.trailing, isLoadingPredefinedChores ? 44 : 24)
+            .overlay(alignment: .trailing) {
+                predefinedChorePickerButton
+            }
+    }
+
+    var predefinedChorePickerButton: some View {
+        Button {
+            isPresentingPredefinedChorePicker = true
+        } label: {
+            HStack(spacing: 6) {
+                if isLoadingPredefinedChores {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Choose predefined chore")
     }
 
     var assigneesSection: some View {
@@ -147,7 +188,7 @@ private extension AddChoreSheet {
     }
 
     var rewardSection: some View {
-        Section("Rewards & Consequences") {
+        Section("Rewards & Penalties") {
             LabeledContent("Reward") {
                 HStack(spacing: 8) {
                     TextField("0", value: $rewardStars, format: .number)
@@ -160,7 +201,7 @@ private extension AddChoreSheet {
                         .foregroundStyle(.secondary)
                 }
             }
-            LabeledContent("Punishment") {
+            LabeledContent("Penalty") {
                 HStack(spacing: 8) {
                     TextField("0", value: $punishmentStars, format: .number)
                         .multilineTextAlignment(.trailing)
@@ -190,6 +231,12 @@ private extension AddChoreSheet {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    var selectedPredefinedChore: PredefinedChoreTemplate? {
+        viewModel.predefinedChores.first { template in
+            template.matches(name: name, icon: icon)
+        }
+    }
+
     func save() {
         guard !trimmedName.isEmpty else { return }
         let assignees = viewModel.orderedAssigneeIds(from: selectedAssignees)
@@ -205,6 +252,18 @@ private extension AddChoreSheet {
         viewModel.add(newChore)
         dismiss()
     }
+
+    func refreshPredefinedChoresIfNeeded() async {
+        isLoadingPredefinedChores = true
+        let templates = await session.fetchPredefinedChores()
+        viewModel.replacePredefinedChores(with: templates)
+        isLoadingPredefinedChores = false
+    }
+
+    func apply(_ template: PredefinedChoreTemplate) {
+        name = template.name
+        icon = template.icon
+    }
 }
 
 #if DEBUG
@@ -216,5 +275,6 @@ private extension AddChoreSheet {
             Kid(id: "kid-3", name: "Sunny")
         ])
     )
+    .environmentObject(AppSessionViewModel.previewParentSession())
 }
 #endif

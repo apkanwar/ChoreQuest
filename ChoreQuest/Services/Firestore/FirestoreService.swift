@@ -21,6 +21,7 @@ protocol FirestoreService {
     func fetchFamilySnapshot(familyId: String) async throws -> FamilyDataSnapshot
     func fetchFamilyWalletSnapshot(familyId: String) async throws -> FamilyWalletSnapshot
     func fetchWalletTopUpRecord(familyId: String, topUpId: String) async throws -> WalletTopUpRecord?
+    func fetchPredefinedChores() async throws -> [PredefinedChoreTemplate]
     func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem]
     func fetchGiftCardVaultItems(familyId: String, userId: String, role: UserRole) async throws -> [GiftCardVaultItem]
     func fetchUserRoleInFamily(familyId: String, userId: String) async throws -> UserRole?
@@ -464,6 +465,26 @@ final class FirebaseFirestoreService: FirestoreService {
         let snapshot = try await familyRef.collection(Collection.walletTopUps).document(topUpId).getDocument()
         guard let data = snapshot.data() else { return nil }
         return decodeWalletTopUpRecord(id: snapshot.documentID, data: data)
+    }
+
+    func fetchPredefinedChores() async throws -> [PredefinedChoreTemplate] {
+#if canImport(FirebaseFunctions)
+        let callable = functions.httpsCallable("fetchChoreTemplates")
+        let result = try await callable.call()
+        guard
+            let data = result.data as? [String: Any],
+            let rawItems = data["items"] as? [[String: Any]]
+        else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid predefined chore response."]
+            )
+        }
+        return rawItems.compactMap(decodePredefinedChoreTemplate)
+#else
+        return PredefinedChoreTemplate.fallbackItems
+#endif
     }
 
     func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem] {
@@ -1558,6 +1579,13 @@ final class FirebaseFirestoreService: FirestoreService {
         )
     }
 
+    private func decodePredefinedChoreTemplate(_ data: [String: Any]) -> PredefinedChoreTemplate? {
+        let name = (data["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let icon = (data["icon"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !name.isEmpty, !icon.isEmpty else { return nil }
+        return PredefinedChoreTemplate(name: name, icon: String(icon.prefix(1)))
+    }
+
     private func decodeGiftCardCatalogItem(_ data: [String: Any]) -> GiftCardCatalogItem? {
         let provider = (data["provider"] as? String).flatMap(GiftCardProvider.init(rawValue:)) ?? .giftbit
         let brandCode = (data["brandCode"] as? String) ?? (data["brand_code"] as? String) ?? (data["id"] as? String) ?? ""
@@ -1706,6 +1734,7 @@ final class MockFirestoreService: FirestoreService {
     private var storedWalletTopUpsByFamily: [String: [String: WalletTopUpRecord]] = [:]
     private var storedBillingCustomerIdByParent: [String: String] = [:]
     private var storedGiftCardVaultByFamily: [String: [GiftCardVaultItem]] = [:]
+    private var storedPredefinedChoreTemplates: [PredefinedChoreTemplate] = PredefinedChoreTemplate.fallbackItems
     private var storedGiftCardCatalogItems: [GiftCardCatalogItem] = GiftCardCatalog.previewItems
     private var mockGiftBitAvailableFundsMinorByCurrency: [String: Int] = [GiftCardCatalog.defaultCurrencyCode: 0]
     private var mockGiftBitPendingFundsMinorByCurrency: [String: Int] = [GiftCardCatalog.defaultCurrencyCode: 0]
@@ -1728,6 +1757,7 @@ final class MockFirestoreService: FirestoreService {
         storedWalletTopUpsByFamily.removeAll()
         storedBillingCustomerIdByParent.removeAll()
         storedGiftCardVaultByFamily.removeAll()
+        storedPredefinedChoreTemplates = PredefinedChoreTemplate.fallbackItems
         storedGiftCardCatalogItems = GiftCardCatalog.previewItems
         mockGiftBitAvailableFundsMinorByCurrency = [GiftCardCatalog.defaultCurrencyCode: 0]
         mockGiftBitPendingFundsMinorByCurrency = [GiftCardCatalog.defaultCurrencyCode: 0]
@@ -1761,6 +1791,10 @@ final class MockFirestoreService: FirestoreService {
         if let orderShouldFail {
             mockGiftBitOrderShouldFail = orderShouldFail
         }
+    }
+
+    func configureMockPredefinedChores(_ templates: [PredefinedChoreTemplate]) {
+        storedPredefinedChoreTemplates = templates
     }
 
     func mockGiftBitAvailableFunds(currencyCode: String = GiftCardCatalog.defaultCurrencyCode) -> Int {
@@ -2007,6 +2041,10 @@ final class MockFirestoreService: FirestoreService {
 
     func fetchWalletTopUpRecord(familyId: String, topUpId: String) async throws -> WalletTopUpRecord? {
         storedWalletTopUpsByFamily[familyId]?[topUpId]
+    }
+
+    func fetchPredefinedChores() async throws -> [PredefinedChoreTemplate] {
+        storedPredefinedChoreTemplates
     }
 
     func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem] {

@@ -8,24 +8,6 @@ private struct FamilyInvitePresentation: Identifiable {
     let code: String
 
     var id: String { "\(role.rawValue)-\(code)" }
-
-    var title: String {
-        switch role {
-        case .parent:
-            return "Parent Invite"
-        case .kid:
-            return "Kid Invite"
-        }
-    }
-
-    var message: String {
-        switch role {
-        case .parent:
-            return "Share this code with the new parent so they can join your family."
-        case .kid:
-            return "Share this code with the kid so they can join your family."
-        }
-    }
 }
 
 struct FamilyHomeView: View {
@@ -182,64 +164,19 @@ private extension FamilyHomeView {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .fill(.thinMaterial)
                     )
-            } else if let activeInvite {
-                inviteModal(for: activeInvite)
+            } else if let invite = activeInvite {
+                FamilyInviteModal(
+                    role: invite.role,
+                    code: invite.code,
+                    onCopy: {
+                        copyInviteCode(invite.code)
+                    },
+                    onClose: {
+                        activeInvite = nil
+                    }
+                )
             }
         }
-    }
-
-    func inviteModal(for invite: FamilyInvitePresentation) -> some View {
-        VStack(spacing: 18) {
-            VStack(spacing: 8) {
-                Text(invite.title)
-                    .font(.title3.bold())
-                Text(invite.message)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            Text(invite.code)
-                .font(.system(.title2, design: .monospaced).weight(.bold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 18)
-                .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color(.secondarySystemBackground))
-                )
-                .textSelection(.enabled)
-
-            HStack(spacing: 12) {
-                Button {
-                    copyInviteCode(invite.code)
-                } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-
-                Button("Close") {
-                    activeInvite = nil
-                }
-                .frame(maxWidth: .infinity)
-                .buttonStyle(.bordered)
-            }
-        }
-        .padding(24)
-        .frame(maxWidth: 360)
-        .background(
-            RoundedRectangle(cornerRadius: AppSpacing.cardCornerRadius, style: .continuous)
-                .fill(AppColors.cardBackground)
-                .shadow(color: AppColors.cardShadow, radius: 18, y: 10)
-                .overlay(
-                    RoundedRectangle(cornerRadius: AppSpacing.cardCornerRadius, style: .continuous)
-                        .stroke(AppColors.cardBorder, lineWidth: 0.5)
-                )
-        )
-        .padding(24)
     }
 
     var toastView: some View {

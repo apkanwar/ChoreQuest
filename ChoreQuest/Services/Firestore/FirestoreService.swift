@@ -1,8 +1,13 @@
 import Foundation
+import OSLog
 
 private let mockGiftBitReplenishThresholdMinor = 10_000
 private let mockGiftBitReplenishAmountMinor = 25_000
 private let mockGiftBitMaximumAvailableFundsMinor = 35_000
+private let firestoreWalletLogger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "ChoreQuest",
+    category: "WalletFirestore"
+)
 
 protocol FirestoreService {
     func fetchUserProfile(uid: String) async throws -> UserProfile?
@@ -737,33 +742,47 @@ final class FirebaseFirestoreService: FirestoreService {
     func createWalletPaymentMethodsSession(familyId: String, parentUid: String) async throws -> WalletPaymentMethodsSession {
 #if canImport(FirebaseFunctions)
         let callable = functions.httpsCallable("createWalletPaymentMethodsSession")
-        let result = try await callable.call([
-            "familyId": familyId,
-            "parentUid": parentUid,
-        ])
-        guard let data = result.data as? [String: Any] else {
-            throw NSError(
-                domain: "FirebaseFirestoreService",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "Invalid payment methods session response."]
-            )
-        }
-        guard
-            let publishableKey = data["publishableKey"] as? String,
-            let customerId = data["customerId"] as? String,
-            let customerSessionClientSecret = data["customerSessionClientSecret"] as? String
-        else {
-            throw NSError(
-                domain: "FirebaseFirestoreService",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "Payment methods session response was missing required fields."]
-            )
-        }
-        return WalletPaymentMethodsSession(
-            publishableKey: publishableKey,
-            customerId: customerId,
-            customerSessionClientSecret: customerSessionClientSecret
+        firestoreWalletLogger.notice(
+            "Calling createWalletPaymentMethodsSession familySuffix=\(String(familyId.suffix(6)), privacy: .public) parentSuffix=\(String(parentUid.suffix(6)), privacy: .public)"
         )
+        do {
+            let result = try await callable.call([
+                "familyId": familyId,
+                "parentUid": parentUid,
+            ])
+            guard let data = result.data as? [String: Any] else {
+                firestoreWalletLogger.error("Payment methods callable returned non-dictionary response")
+                throw NSError(
+                    domain: "FirebaseFirestoreService",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "Invalid payment methods session response."]
+                )
+            }
+            firestoreWalletLogger.notice("Payment methods response keys=\(data.keys.sorted().joined(separator: ","), privacy: .public)")
+            guard
+                let publishableKey = data["publishableKey"] as? String,
+                let customerId = data["customerId"] as? String,
+                let customerSessionClientSecret = data["customerSessionClientSecret"] as? String
+            else {
+                firestoreWalletLogger.error("Payment methods response missing required fields")
+                throw NSError(
+                    domain: "FirebaseFirestoreService",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "Payment methods session response was missing required fields."]
+                )
+            }
+            firestoreWalletLogger.notice(
+                "Payment methods session parsed successfully customerSuffix=\(String(customerId.suffix(6)), privacy: .public) hasCustomerSessionSecret=\(!customerSessionClientSecret.isEmpty) hasPublishableKey=\(!publishableKey.isEmpty)"
+            )
+            return WalletPaymentMethodsSession(
+                publishableKey: publishableKey,
+                customerId: customerId,
+                customerSessionClientSecret: customerSessionClientSecret
+            )
+        } catch {
+            firestoreWalletLogger.error("Callable createWalletPaymentMethodsSession failed error=\(error.localizedDescription, privacy: .public)")
+            throw error
+        }
 #else
         throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to manage payment methods."])
 #endif
@@ -772,19 +791,37 @@ final class FirebaseFirestoreService: FirestoreService {
     func createWalletPaymentMethodSetupIntent(familyId: String, parentUid: String) async throws -> WalletPaymentMethodSetupIntentSession {
 #if canImport(FirebaseFunctions)
         let callable = functions.httpsCallable("createWalletPaymentMethodSetupIntent")
-        let result = try await callable.call([
-            "familyId": familyId,
-            "parentUid": parentUid,
-        ])
-        guard let data = result.data as? [String: Any],
-              let setupIntentClientSecret = data["setupIntentClientSecret"] as? String else {
-            throw NSError(
-                domain: "FirebaseFirestoreService",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "Invalid setup intent response."]
-            )
+        firestoreWalletLogger.notice(
+            "Calling createWalletPaymentMethodSetupIntent familySuffix=\(String(familyId.suffix(6)), privacy: .public) parentSuffix=\(String(parentUid.suffix(6)), privacy: .public)"
+        )
+        do {
+            let result = try await callable.call([
+                "familyId": familyId,
+                "parentUid": parentUid,
+            ])
+            guard let data = result.data as? [String: Any] else {
+                firestoreWalletLogger.error("Setup intent callable returned non-dictionary response")
+                throw NSError(
+                    domain: "FirebaseFirestoreService",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "Invalid setup intent response."]
+                )
+            }
+            firestoreWalletLogger.notice("Setup intent response keys=\(data.keys.sorted().joined(separator: ","), privacy: .public)")
+            guard let setupIntentClientSecret = data["setupIntentClientSecret"] as? String else {
+                firestoreWalletLogger.error("Setup intent response missing client secret")
+                throw NSError(
+                    domain: "FirebaseFirestoreService",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "Invalid setup intent response."]
+                )
+            }
+            firestoreWalletLogger.notice("Setup intent parsed successfully hasClientSecret=\(!setupIntentClientSecret.isEmpty)")
+            return WalletPaymentMethodSetupIntentSession(setupIntentClientSecret: setupIntentClientSecret)
+        } catch {
+            firestoreWalletLogger.error("Callable createWalletPaymentMethodSetupIntent failed error=\(error.localizedDescription, privacy: .public)")
+            throw error
         }
-        return WalletPaymentMethodSetupIntentSession(setupIntentClientSecret: setupIntentClientSecret)
 #else
         throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to create payment setup intents."])
 #endif
@@ -793,38 +830,52 @@ final class FirebaseFirestoreService: FirestoreService {
     func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, amountMinor: Int) async throws -> WalletTopUpCheckoutSession {
 #if canImport(FirebaseFunctions)
         let callable = functions.httpsCallable("createWalletTopUpCheckoutSession")
-        let result = try await callable.call([
-            "familyId": familyId,
-            "parentUid": parentUid,
-            "amountMinor": amountMinor,
-        ])
-        guard let data = result.data as? [String: Any] else {
-            throw NSError(
-                domain: "FirebaseFirestoreService",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "Invalid wallet top-up session response."]
-            )
-        }
-        guard
-            let publishableKey = data["publishableKey"] as? String,
-            let paymentIntentClientSecret = data["paymentIntentClientSecret"] as? String,
-            let customerId = data["customerId"] as? String,
-            let customerSessionClientSecret = data["customerSessionClientSecret"] as? String,
-            let topUpId = data["topUpId"] as? String
-        else {
-            throw NSError(
-                domain: "FirebaseFirestoreService",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "Wallet top-up session response was missing required fields."]
-            )
-        }
-        return WalletTopUpCheckoutSession(
-            publishableKey: publishableKey,
-            paymentIntentClientSecret: paymentIntentClientSecret,
-            customerId: customerId,
-            customerSessionClientSecret: customerSessionClientSecret,
-            topUpId: topUpId
+        firestoreWalletLogger.notice(
+            "Calling createWalletTopUpCheckoutSession familySuffix=\(String(familyId.suffix(6)), privacy: .public) parentSuffix=\(String(parentUid.suffix(6)), privacy: .public) amountMinor=\(amountMinor)"
         )
+        do {
+            let result = try await callable.call([
+                "familyId": familyId,
+                "parentUid": parentUid,
+                "amountMinor": amountMinor,
+            ])
+            guard let data = result.data as? [String: Any] else {
+                firestoreWalletLogger.error("Callable returned non-dictionary response")
+                throw NSError(
+                    domain: "FirebaseFirestoreService",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "Invalid wallet top-up session response."]
+                )
+            }
+            firestoreWalletLogger.notice("Callable response keys=\(data.keys.sorted().joined(separator: ","), privacy: .public)")
+            guard
+                let publishableKey = data["publishableKey"] as? String,
+                let paymentIntentClientSecret = data["paymentIntentClientSecret"] as? String,
+                let customerId = data["customerId"] as? String,
+                let customerSessionClientSecret = data["customerSessionClientSecret"] as? String,
+                let topUpId = data["topUpId"] as? String
+            else {
+                firestoreWalletLogger.error("Callable response missing required wallet top-up fields")
+                throw NSError(
+                    domain: "FirebaseFirestoreService",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "Wallet top-up session response was missing required fields."]
+                )
+            }
+            firestoreWalletLogger.notice(
+                "Callable parsed successfully topUpId=\(topUpId, privacy: .public) customerSuffix=\(String(customerId.suffix(6)), privacy: .public) hasPISecret=\(!paymentIntentClientSecret.isEmpty) hasCustomerSessionSecret=\(!customerSessionClientSecret.isEmpty) hasPublishableKey=\(!publishableKey.isEmpty)"
+            )
+            return WalletTopUpCheckoutSession(
+                publishableKey: publishableKey,
+                paymentIntentClientSecret: paymentIntentClientSecret,
+                customerId: customerId,
+                customerSessionClientSecret: customerSessionClientSecret,
+                topUpId: topUpId
+            )
+        } catch {
+            firestoreWalletLogger.error("Callable createWalletTopUpCheckoutSession failed error=\(error.localizedDescription, privacy: .public)")
+            throw error
+        }
 #else
         throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to fund the family wallet."])
 #endif

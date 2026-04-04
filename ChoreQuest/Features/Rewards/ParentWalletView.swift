@@ -1,17 +1,20 @@
 import SwiftUI
+import OSLog
 #if canImport(StripePaymentSheet)
 import StripePaymentSheet
 #endif
+
+private let walletLogger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "ChoreQuest",
+    category: "WalletTopUp"
+)
 
 private enum WalletCurrencyDisplay {
     static func string(fromMinor amountMinor: Int, currencyCode: String) -> String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .currency
-        let resolvedCurrencyCode = normalizedCurrencyCode(from: currencyCode)
-        formatter.currencyCode = resolvedCurrencyCode
-        if ["USD", "CAD"].contains(resolvedCurrencyCode) {
-            formatter.currencySymbol = "$"
-        }
+        formatter.currencyCode = currencyCode
+        formatter.currencySymbol = ["USD", "CAD"].contains(currencyCode) ? "$" : formatter.currencySymbol
         formatter.maximumFractionDigits = 2
         formatter.minimumFractionDigits = 2
 
@@ -20,20 +23,14 @@ private enum WalletCurrencyDisplay {
     }
 
     static func symbol(for currencyCode: String) -> String {
-        let resolvedCurrencyCode = normalizedCurrencyCode(from: currencyCode)
-        if ["USD", "CAD"].contains(resolvedCurrencyCode) {
+        if ["USD", "CAD"].contains(currencyCode) {
             return "$"
         }
 
         let formatter = NumberFormatter()
         formatter.numberStyle = .currency
-        formatter.currencyCode = resolvedCurrencyCode
-        return formatter.currencySymbol ?? resolvedCurrencyCode
-    }
-
-    private static func normalizedCurrencyCode(from currencyCode: String) -> String {
-        let trimmed = currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        return trimmed.isEmpty ? GiftCardCatalog.defaultCurrencyCode : trimmed
+        formatter.currencyCode = currencyCode
+        return formatter.currencySymbol
     }
 }
 
@@ -268,7 +265,9 @@ private extension ParentWalletView {
     @MainActor
     func presentPaymentMethods() async {
 #if canImport(StripePaymentSheet)
+        walletLogger.notice("Payment methods tapped currency=\(self.session.familyWallet.currencyCode, privacy: .public)")
         guard let controller = AppSessionViewModel.presentingController() else {
+            walletLogger.error("Payment methods aborted: missing presenting controller")
             session.errorMessage = "Unable to open payment methods right now."
             return
         }
@@ -277,8 +276,13 @@ private extension ParentWalletView {
         defer { isLoadingPaymentMethods = false }
 
         do {
+            walletLogger.notice("Requesting payment methods session")
             let paymentMethodsSession = try await session.createWalletPaymentMethodsSession()
+            walletLogger.notice(
+                "Payment methods session received customerSuffix=\(String(paymentMethodsSession.customerId.suffix(6)), privacy: .public) hasCustomerSessionSecret=\(!paymentMethodsSession.customerSessionClientSecret.isEmpty) hasPublishableKey=\(!paymentMethodsSession.publishableKey.isEmpty)"
+            )
             STPAPIClient.shared.publishableKey = paymentMethodsSession.publishableKey
+            walletLogger.notice("Stripe publishable key configured for CustomerSheet")
 
             var configuration = CustomerSheet.Configuration()
             configuration.headerTextForSelectionScreen = "Manage your saved cards"
@@ -288,11 +292,19 @@ private extension ParentWalletView {
 
             let intentConfiguration = CustomerSheet.IntentConfiguration(
                 setupIntentClientSecretProvider: {
-                    let setupIntentSession = try await session.createWalletPaymentMethodSetupIntent()
-                    return setupIntentSession.setupIntentClientSecret
+                    walletLogger.notice("Requesting payment method setup intent")
+                    do {
+                        let setupIntentSession = try await session.createWalletPaymentMethodSetupIntent()
+                        walletLogger.notice("Payment method setup intent received hasClientSecret=\(!setupIntentSession.setupIntentClientSecret.isEmpty)")
+                        return setupIntentSession.setupIntentClientSecret
+                    } catch {
+                        walletLogger.error("Payment method setup intent request failed error=\(error.localizedDescription, privacy: .public)")
+                        throw error
+                    }
                 }
             )
 
+            walletLogger.notice("Creating Stripe CustomerSheet")
             let preparedCustomerSheet = CustomerSheet(
                 configuration: configuration,
                 intentConfiguration: intentConfiguration,
@@ -303,26 +315,33 @@ private extension ParentWalletView {
                     )
                 }
             )
+            walletLogger.notice("Stripe CustomerSheet created")
 
             customerSheet = preparedCustomerSheet
+            walletLogger.notice("Presenting Stripe CustomerSheet")
             preparedCustomerSheet.present(from: controller) { result in
                 switch result {
                 case .selected:
+                    walletLogger.notice("Stripe CustomerSheet result: selected")
                     Task { @MainActor in
                         session.infoMessage = "Updated wallet payment methods"
                     }
                 case .canceled:
+                    walletLogger.notice("Stripe CustomerSheet result: canceled")
                     break
                 case .error(let error):
+                    walletLogger.error("Stripe CustomerSheet result: error=\(error.localizedDescription, privacy: .public)")
                     Task { @MainActor in
                         session.errorMessage = error.localizedDescription
                     }
                 }
             }
         } catch {
+            walletLogger.error("Payment methods flow failed before CustomerSheet presentation error=\(error.localizedDescription, privacy: .public)")
             session.errorMessage = error.localizedDescription
         }
 #else
+        walletLogger.error("Payment methods aborted: Stripe PaymentSheet unavailable in build")
         session.errorMessage = "Stripe PaymentSheet is not installed in this build."
 #endif
     }
@@ -336,34 +355,21 @@ private struct WalletTopUpSheet: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @Environment(\.dismiss) private var dismiss
 
-    @State private var amountText = "25.00"
+    @State private var amountText = "10.00"
     @State private var isPresentingCheckout = false
     @State private var isFinalizingTopUp = false
 #if canImport(StripePaymentSheet)
     @State private var paymentSheet: PaymentSheet?
+    @State private var isShowingPaymentSheet = false
+    @State private var pendingTopUpId: String?
 #endif
+
+    private let minimumTopUpMinor = 1_000
 
     var body: some View {
         NavigationStack {
             Form {
-                LabeledContent("Amount") {
-                    HStack(spacing: 8) {
-                        Text(WalletCurrencyDisplay.symbol(for: session.familyWallet.currencyCode))
-                        TextField("0.00", text: $amountText)
-#if os(iOS)
-                            .keyboardType(.decimalPad)
-#endif
-                            .multilineTextAlignment(.trailing)
-                            .onChange(of: amountText) { _, newValue in
-                                let sanitized = sanitizeAmountText(newValue)
-                                if sanitized != newValue {
-                                    amountText = sanitized
-                                }
-                            }
-                        Text(session.familyWallet.currencyCode)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                amountSection
 
                 if isFinalizingTopUp {
                     Section {
@@ -392,26 +398,70 @@ private struct WalletTopUpSheet: View {
                 .padding(.top, 8)
                 .padding(.bottom, 12)
                 .background(.ultraThinMaterial)
-                .disabled(isPresentingCheckout || isFinalizingTopUp || purchaseAmountMinor <= 0)
+                .disabled(isPresentingCheckout || isFinalizingTopUp || !canPurchase)
             }
+#if canImport(StripePaymentSheet)
+            .background(paymentSheetPresentationHost)
+#endif
+        }
+    }
+
+    private var amountSection: some View {
+        Section {
+            LabeledContent("Top-Up") {
+                HStack(spacing: 8) {
+                    Text(WalletCurrencyDisplay.symbol(for: session.familyWallet.currencyCode))
+                        .foregroundStyle(.secondary)
+                    TextField("10.00", text: $amountText)
+                        .multilineTextAlignment(.trailing)
+#if os(iOS)
+                        .keyboardType(.decimalPad)
+#endif
+                        .frame(width: 96)
+                }
+            }
+            if let validationMessage {
+                Text(validationMessage)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+        } header: {
+            Text("Amount")
+        } footer: {
+            Text("Minimum top-up is \(WalletCurrencyDisplay.string(fromMinor: minimumTopUpMinor, currencyCode: session.familyWallet.currencyCode)) \(session.familyWallet.currencyCode).")
         }
     }
 
     @MainActor
     private func purchase() async {
 #if canImport(StripePaymentSheet)
-        guard let controller = AppSessionViewModel.presentingController() else {
-            session.errorMessage = "Unable to open Stripe checkout right now."
+        walletLogger.notice(
+            "Purchase tapped amountText=\(self.amountText, privacy: .public) currency=\(self.session.familyWallet.currencyCode, privacy: .public)"
+        )
+        guard let amountMinor = parsedAmountMinor else {
+            walletLogger.error("Purchase aborted: invalid amount text=\(self.amountText, privacy: .public)")
+            session.errorMessage = "Enter a valid amount."
             return
         }
+        guard amountMinor >= minimumTopUpMinor else {
+            walletLogger.error("Purchase aborted: amount below minimum amountMinor=\(amountMinor)")
+            session.errorMessage = "Minimum wallet top-up is \(WalletCurrencyDisplay.string(fromMinor: minimumTopUpMinor, currencyCode: session.familyWallet.currencyCode))."
+            return
+        }
+        walletLogger.notice("Purchase validated amountMinor=\(amountMinor)")
 
         await MainActor.run {
             isPresentingCheckout = true
         }
 
         do {
-            let checkoutSession = try await session.createWalletTopUpCheckoutSession(amountMinor: purchaseAmountMinor)
+            walletLogger.notice("Requesting wallet top-up checkout session")
+            let checkoutSession = try await session.createWalletTopUpCheckoutSession(amountMinor: amountMinor)
+            walletLogger.notice(
+                "Checkout session received topUpId=\(checkoutSession.topUpId, privacy: .public) customerSuffix=\(String(checkoutSession.customerId.suffix(6)), privacy: .public) hasPISecret=\(!checkoutSession.paymentIntentClientSecret.isEmpty) hasCustomerSessionSecret=\(!checkoutSession.customerSessionClientSecret.isEmpty)"
+            )
             STPAPIClient.shared.publishableKey = checkoutSession.publishableKey
+            walletLogger.notice("Stripe publishable key configured")
 
             var configuration = PaymentSheet.Configuration()
             configuration.merchantDisplayName = session.currentFamily?.name ?? "ChoreQuest"
@@ -419,38 +469,89 @@ private struct WalletTopUpSheet: View {
             configuration.defaultBillingDetails.email = session.userEmail
             configuration.returnURL = WalletStripeConfiguration.returnURL
             configuration.allowsDelayedPaymentMethods = false
+            configuration.link = .init(display: .never)
             configuration.customer = .init(
                 id: checkoutSession.customerId,
                 customerSessionClientSecret: checkoutSession.customerSessionClientSecret
             )
+            walletLogger.notice("Creating Stripe PaymentSheet")
 
             let preparedSheet = PaymentSheet(
                 paymentIntentClientSecret: checkoutSession.paymentIntentClientSecret,
                 configuration: configuration
             )
+            walletLogger.notice("Stripe PaymentSheet created")
 
             await MainActor.run {
                 paymentSheet = preparedSheet
+                pendingTopUpId = checkoutSession.topUpId
                 isPresentingCheckout = false
+                isShowingPaymentSheet = false
             }
-
-            preparedSheet.present(from: controller) { result in
-                Task {
-                    await handlePaymentSheetResult(result, topUpId: checkoutSession.topUpId)
-                }
+            walletLogger.notice("Prepared SwiftUI PaymentSheet presentation host")
+            Task { @MainActor in
+                walletLogger.notice("Triggering SwiftUI PaymentSheet presentation")
+                isShowingPaymentSheet = true
             }
         } catch {
+            walletLogger.error("Purchase flow failed before PaymentSheet presentation error=\(error.localizedDescription, privacy: .public)")
             await MainActor.run {
                 session.errorMessage = error.localizedDescription
                 isPresentingCheckout = false
             }
         }
 #else
+        walletLogger.error("Purchase aborted: Stripe PaymentSheet unavailable in build")
         session.errorMessage = "Stripe PaymentSheet is not installed in this build."
 #endif
     }
 
     #if canImport(StripePaymentSheet)
+    @ViewBuilder
+    private var paymentSheetPresentationHost: some View {
+        if let paymentSheet {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .paymentSheet(
+                    isPresented: $isShowingPaymentSheet,
+                    paymentSheet: paymentSheet,
+                    onCompletion: handlePaymentSheetCompletion
+                )
+        }
+    }
+
+    @MainActor
+    private func handlePaymentSheetCompletion(_ result: PaymentSheetResult) {
+        let topUpId = pendingTopUpId
+        switch result {
+        case .completed:
+            walletLogger.notice("Stripe PaymentSheet result: completed topUpId=\(topUpId ?? "missing", privacy: .public)")
+        case .canceled:
+            walletLogger.notice("Stripe PaymentSheet result: canceled topUpId=\(topUpId ?? "missing", privacy: .public)")
+        case .failed(let error):
+            walletLogger.error("Stripe PaymentSheet result: failed topUpId=\(topUpId ?? "missing", privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+        }
+
+        guard let topUpId else {
+            walletLogger.error("Stripe PaymentSheet result arrived without pending topUpId")
+            session.errorMessage = "Unable to finalize wallet top-up."
+            isShowingPaymentSheet = false
+            isPresentingCheckout = false
+            isFinalizingTopUp = false
+            paymentSheet = nil
+            return
+        }
+
+        Task {
+            await handlePaymentSheetResult(result, topUpId: topUpId)
+            await MainActor.run {
+                pendingTopUpId = nil
+                paymentSheet = nil
+                isShowingPaymentSheet = false
+            }
+        }
+    }
+
     @MainActor
     private func handlePaymentSheetResult(_ result: PaymentSheetResult, topUpId: String) async {
         switch result {
@@ -469,49 +570,66 @@ private struct WalletTopUpSheet: View {
             await MainActor.run {
                 isPresentingCheckout = false
                 isFinalizingTopUp = false
+                paymentSheet = nil
+                pendingTopUpId = nil
             }
         case .failed(let error):
             await MainActor.run {
                 session.errorMessage = error.localizedDescription
                 isPresentingCheckout = false
                 isFinalizingTopUp = false
+                paymentSheet = nil
+                pendingTopUpId = nil
             }
         }
     }
     #endif
 
-    private var purchaseAmountMinor: Int {
-        let trimmed = amountText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return 0 }
-
-        let normalized = trimmed.replacingOccurrences(of: ",", with: "")
-        guard let value = Double(normalized), value > 0 else { return 0 }
-        return Int((value * 100).rounded())
+    private var parsedAmountMinor: Int? {
+        parseAmountMinor(from: amountText)
     }
 
-    private func sanitizeAmountText(_ value: String) -> String {
-        var result = ""
-        var hasSeparator = false
-        var fractionDigits = 0
+    private var canPurchase: Bool {
+        guard let parsedAmountMinor else { return false }
+        return parsedAmountMinor >= minimumTopUpMinor
+    }
 
-        for character in value {
-            if character.isNumber {
-                if hasSeparator {
-                    guard fractionDigits < 2 else { continue }
-                    fractionDigits += 1
-                }
-                result.append(character)
-                continue
-            }
+    private var validationMessage: String? {
+        let trimmed = amountText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let parsedAmountMinor else {
+            return "Enter a valid amount."
+        }
+        guard parsedAmountMinor >= minimumTopUpMinor else {
+            return "Minimum top-up is \(WalletCurrencyDisplay.string(fromMinor: minimumTopUpMinor, currencyCode: session.familyWallet.currencyCode))."
+        }
+        return nil
+    }
 
-            if character == "." || character == "," {
-                guard !hasSeparator else { continue }
-                hasSeparator = true
-                result = result.isEmpty ? "0." : result + "."
-            }
+    private func parseAmountMinor(from value: String) -> Int? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let sanitized = trimmed
+            .replacingOccurrences(of: ",", with: ".")
+            .filter { $0.isNumber || $0 == "." }
+
+        guard !sanitized.isEmpty,
+              sanitized.filter({ $0 == "." }).count <= 1,
+              let decimalAmount = Decimal(string: sanitized, locale: Locale(identifier: "en_US_POSIX")),
+              decimalAmount > 0 else {
+            return nil
         }
 
-        return result
+        var amountMinorDecimal = decimalAmount * 100
+        var roundedMinor = Decimal()
+        NSDecimalRound(&roundedMinor, &amountMinorDecimal, 0, .plain)
+        guard roundedMinor == amountMinorDecimal else {
+            return nil
+        }
+
+        let amountMinor = NSDecimalNumber(decimal: roundedMinor).intValue
+        return amountMinor > 0 ? amountMinor : nil
     }
 
     private var actionButtonTitle: String {
@@ -521,7 +639,10 @@ private struct WalletTopUpSheet: View {
         if isPresentingCheckout {
             return "Opening Checkout..."
         }
-        return "Purchase"
+        guard let parsedAmountMinor else {
+            return "Purchase"
+        }
+        return "Purchase \(WalletCurrencyDisplay.string(fromMinor: parsedAmountMinor, currencyCode: session.familyWallet.currencyCode))"
     }
 }
 

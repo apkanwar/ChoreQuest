@@ -83,7 +83,7 @@ struct ChoreRow: View {
     }
 
     private var metaLine: some View {
-        let assignees = choresViewModel.displayNames(for: chore.assignedTo)
+        let assignees = choresViewModel.displayNames(for: chore.assignees.map(\.userId))
         let assignee = assignees.isEmpty ? "N/A" : assignees.joined(separator: ", ")
         let dateText = chore.dueDate.formatted(.dateTime.month(.abbreviated).day())
 

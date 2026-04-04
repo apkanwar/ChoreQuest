@@ -401,7 +401,7 @@ struct ChoreQuestTests {
 
         let chore = Chore(
             name: "Clean Room",
-            assignedTo: [kid.id],
+            assignees: [ChoreAssignee(userId: kid.id, dueDate: dueDate)],
             dueDate: dueDate,
             rewardStars: 15,
             punishmentStars: 5,
@@ -450,7 +450,7 @@ struct ChoreQuestTests {
     }
 
     @Test
-    func assignedToInitializerHydratesPerAssigneeDueDates() throws {
+    func assigneesInitializerPreservesPerAssigneeDueDates() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
         let today = calendar.startOfDay(for: Date())
@@ -458,7 +458,10 @@ struct ChoreQuestTests {
 
         let chore = Chore(
             name: "Unload Dishwasher",
-            assignedTo: ["kid-a", "kid-b"],
+            assignees: [
+                ChoreAssignee(userId: "kid-a", dueDate: dueDate),
+                ChoreAssignee(userId: "kid-b", dueDate: dueDate),
+            ],
             dueDate: dueDate,
             rewardStars: 10,
             punishmentStars: 3,
@@ -467,7 +470,7 @@ struct ChoreQuestTests {
         )
 
         #expect(chore.assignees.count == 2)
-        #expect(chore.assignedTo == ["kid-a", "kid-b"])
+        #expect(chore.assignees.map(\.userId) == ["kid-a", "kid-b"])
         #expect(chore.dueDate(for: "kid-a") == dueDate)
         #expect(chore.dueDate(for: "kid-b") == dueDate)
         #expect(chore.dueDate == dueDate)
@@ -606,7 +609,10 @@ struct ChoreQuestTests {
 
         let chore = Chore(
             name: "Shared Room Reset",
-            assignedTo: [approvedKid.id, remainingKid.id],
+            assignees: [
+                ChoreAssignee(userId: approvedKid.id, dueDate: dueDate),
+                ChoreAssignee(userId: remainingKid.id, dueDate: dueDate),
+            ],
             dueDate: dueDate,
             rewardStars: 12,
             punishmentStars: 4,
@@ -641,7 +647,7 @@ struct ChoreQuestTests {
 
         #expect(updatedChore.dueDate(for: approvedKid.id) == expectedNextDueDate)
         #expect(updatedChore.dueDate(for: remainingKid.id) == dueDate)
-        #expect(updatedChore.assignedTo == [approvedKid.id, remainingKid.id])
+        #expect(updatedChore.assignees.map(\.userId) == [approvedKid.id, remainingKid.id])
         #expect(updatedChore.dueDate == dueDate)
 
         let history = try await service.fetchHistory(familyId: family.id)
@@ -677,7 +683,10 @@ struct ChoreQuestTests {
 
         let chore = Chore(
             name: "Special Errand",
-            assignedTo: [approvedKid.id, remainingKid.id],
+            assignees: [
+                ChoreAssignee(userId: approvedKid.id, dueDate: Date()),
+                ChoreAssignee(userId: remainingKid.id, dueDate: Date()),
+            ],
             dueDate: Date(),
             rewardStars: 20,
             punishmentStars: 5,
@@ -711,7 +720,7 @@ struct ChoreQuestTests {
 
         #expect(updatedChore.frequency == .once)
         #expect(updatedChore.paused == false)
-        #expect(updatedChore.assignedTo == [remainingKid.id])
+        #expect(updatedChore.assignees.map(\.userId) == [remainingKid.id])
 
         let approvedKidProfile = try await service.fetchUserProfile(uid: approvedKid.id)
         #expect(approvedKidProfile?.stars == 20)
@@ -757,7 +766,10 @@ struct ChoreQuestTests {
 
         let chore = Chore(
             name: "Closet Reset",
-            assignedTo: [approvedKid.id, remainingKid.id],
+            assignees: [
+                ChoreAssignee(userId: approvedKid.id, dueDate: dueDate),
+                ChoreAssignee(userId: remainingKid.id, dueDate: dueDate),
+            ],
             dueDate: dueDate,
             rewardStars: 10,
             punishmentStars: 4,
@@ -842,7 +854,10 @@ struct ChoreQuestTests {
 
         var chore = Chore(
             name: "Shared Sink Cleanup",
-            assignedTo: [overdueKid.id, futureKid.id],
+            assignees: [
+                ChoreAssignee(userId: overdueKid.id, dueDate: overdueDate),
+                ChoreAssignee(userId: futureKid.id, dueDate: overdueDate),
+            ],
             dueDate: overdueDate,
             rewardStars: 7,
             punishmentStars: 3,

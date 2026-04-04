@@ -66,7 +66,7 @@ struct FamilyHomeView: View {
                     .environmentObject(session)
             }
             .sheet(isPresented: $isPresentingSettings) {
-                FamilySettingsView()
+                SettingsView()
                     .environmentObject(session)
             }
             .toolbar {
@@ -88,7 +88,9 @@ struct FamilyHomeView: View {
             } message: {
                 Text(inviteErrorMessage ?? "Unknown error")
             }
-            .onAppear { session.loadFamilyIfNeeded() }
+            .onAppear {
+                Task { await session.refreshFamilyFromServer() }
+            }
         }
     }
 }

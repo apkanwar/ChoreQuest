@@ -22,29 +22,6 @@ struct Chore: Identifiable, Hashable, Codable {
     init(
         id: UUID = UUID(),
         name: String,
-        assignedTo: [String],
-        dueDate: Date,
-        rewardStars: Int,
-        punishmentStars: Int,
-        frequency: Frequency,
-        paused: Bool = false,
-        icon: String = "🧹"
-    ) {
-        self.id = id
-        self.name = name
-        self.assignees = []
-        self.templateDueDate = dueDate
-        self.rewardStars = rewardStars
-        self.punishmentStars = punishmentStars
-        self.frequency = frequency
-        self.paused = paused
-        self.icon = icon
-        self.setAssignedUserIds(assignedTo, dueDate: dueDate)
-    }
-
-    init(
-        id: UUID = UUID(),
-        name: String,
         assignees: [ChoreAssignee],
         dueDate: Date,
         rewardStars: Int,
@@ -73,20 +50,6 @@ struct Chore: Identifiable, Hashable, Codable {
 
         var id: String { rawValue }
         var displayName: String { rawValue }
-    }
-
-    var assignedTo: [String] {
-        get {
-            assignees.map(\.userId)
-        }
-        set {
-            setAssignedUserIds(newValue)
-        }
-        _modify {
-            var ids = assignedTo
-            defer { setAssignedUserIds(ids) }
-            yield &ids
-        }
     }
 
     var dueDate: Date {
@@ -188,7 +151,7 @@ struct Chore: Identifiable, Hashable, Codable {
 extension Chore {
     static let preview = Chore(
         name: "Make Bed",
-        assignedTo: ["kid-1"],
+        assignees: [ChoreAssignee(userId: "kid-1", dueDate: .now.addingTimeInterval(86400))],
         dueDate: .now.addingTimeInterval(86400),
         rewardStars: 10,
         punishmentStars: 5,
@@ -201,7 +164,7 @@ extension Chore {
         .preview,
         Chore(
             name: "Take out Trash",
-            assignedTo: ["kid-2"],
+            assignees: [ChoreAssignee(userId: "kid-2", dueDate: .now.addingTimeInterval(172800))],
             dueDate: .now.addingTimeInterval(172800),
             rewardStars: 8,
             punishmentStars: 5,
@@ -211,7 +174,7 @@ extension Chore {
         ),
         Chore(
             name: "Do Homework",
-            assignedTo: ["kid-3"],
+            assignees: [ChoreAssignee(userId: "kid-3", dueDate: .now.addingTimeInterval(259200))],
             dueDate: .now.addingTimeInterval(259200),
             rewardStars: 12,
             punishmentStars: 6,

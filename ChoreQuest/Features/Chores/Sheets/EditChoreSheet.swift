@@ -118,12 +118,12 @@ private extension EditChoreSheet {
 
     var assigneesSection: some View {
         Section("Assign To") {
-            if draft.assignedTo.isEmpty {
+            if draft.assignees.isEmpty {
                 Text("Currently Unassigned")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
-                Text(viewModel.displayNames(for: draft.assignedTo).joined(separator: ", "))
+                Text(viewModel.displayNames(for: draft.assignees.map(\.userId)).joined(separator: ", "))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -132,7 +132,7 @@ private extension EditChoreSheet {
                 Toggle(kid.name, isOn: toggleBinding(for: kid.id))
             }
 
-            if !draft.assignedTo.isEmpty {
+            if !draft.assignees.isEmpty {
                 Button("Clear Selection") {
                     draft.setAssignedUserIds([])
                 }
@@ -178,17 +178,15 @@ private extension EditChoreSheet {
 
     func toggleBinding(for kidId: String) -> Binding<Bool> {
         Binding(
-            get: { draft.assignedTo.contains(kidId) },
+            get: { draft.isAssigned(to: kidId) },
             set: { isSelected in
+                var updatedAssigneeIds = Set(draft.assignees.map(\.userId))
                 if isSelected {
-                    var updated = Set(draft.assignedTo)
-                    updated.insert(kidId)
-                    draft.assignedTo = viewModel.orderedAssigneeIds(from: updated)
+                    updatedAssigneeIds.insert(kidId)
                 } else {
-                    var updated = Set(draft.assignedTo)
-                    updated.remove(kidId)
-                    draft.assignedTo = viewModel.orderedAssigneeIds(from: updated)
+                    updatedAssigneeIds.remove(kidId)
                 }
+                draft.setAssignedUserIds(viewModel.orderedAssigneeIds(from: updatedAssigneeIds))
             }
         )
     }

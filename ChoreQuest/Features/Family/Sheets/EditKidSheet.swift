@@ -62,8 +62,8 @@ private extension EditKidSheet {
                     Toggle(isOn: assignmentBinding(for: chore)) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(chore.icon) \(chore.name)")
-                            if !chore.assignedTo.isEmpty {
-                                Text("Assigned: \(choresViewModel.displayNames(for: chore.assignedTo).joined(separator: ", "))")
+                            if !chore.assignees.isEmpty {
+                                Text("Assigned: \(choresViewModel.displayNames(for: chore.assignees.map(\.userId)).joined(separator: ", "))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -122,7 +122,7 @@ private extension EditKidSheet {
 
     func loadAssignments() {
         let assigned = choresViewModel.chores
-            .filter { $0.assignedTo.contains(kid.id) }
+            .filter { $0.isAssigned(to: kid.id) }
             .map(\.id)
         selectedChoreIDs = Set(assigned)
     }

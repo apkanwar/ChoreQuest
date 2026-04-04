@@ -245,10 +245,12 @@ private extension AddChoreSheet {
 
     func save() {
         guard !trimmedName.isEmpty else { return }
-        let assignees = viewModel.orderedAssigneeIds(from: selectedAssignees)
+        let assignees = viewModel
+            .orderedAssigneeIds(from: selectedAssignees)
+            .map { ChoreAssignee(userId: $0, dueDate: dueDate) }
         let newChore = Chore(
             name: trimmedName,
-            assignedTo: assignees,
+            assignees: assignees,
             dueDate: dueDate,
             rewardStars: rewardStars,
             punishmentStars: punishmentStars,

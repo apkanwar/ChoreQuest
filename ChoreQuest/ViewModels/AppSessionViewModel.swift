@@ -36,7 +36,6 @@ final class AppSessionViewModel: ObservableObject {
     @Published private(set) var giftCardVaultItems: [GiftCardVaultItem] = []
     @Published var errorMessage: String?
     @Published var infoMessage: String?
-    @Published var deepLink: DeepLink?
 
     private let authService: AuthService
     private let firestoreService: FirestoreService
@@ -254,11 +253,6 @@ final class AppSessionViewModel: ObservableObject {
         }
     }
 
-    func loadFamilyIfNeeded() {
-        guard let profile, let familyId = profile.familyId else { return }
-        Task { await loadFamilyData(familyId: familyId) }
-    }
-
     /// Force-refresh family snapshot from the server and update local view models.
     /// Use this when you need the latest stars/chores/rewards immediately.
     func refreshFamilyFromServer() async {
@@ -277,7 +271,6 @@ final class AppSessionViewModel: ObservableObject {
                 clearFamilyData()
                 profile = nil
                 currentFamily = nil
-                deepLink = nil
                 state = .unauthenticated
             } catch {
                 handle(error)
@@ -866,9 +859,6 @@ private extension AppSessionViewModel {
                         if let latest = submissions.first, latest.createdAt > Date().addingTimeInterval(-35) {
                             await MainActor.run {
                                 _ = self.familyViewModel.kids.first(where: { $0.id == latest.kidUid })?.name ?? "Kid"
-                                if let urlString = latest.photoURL, let url = URL(string: urlString) {
-                                    self.deepLink = .submissionPhoto(submissionId: latest.id, photoURL: url)
-                                }
                             }
                         }
                     } catch { /* ignore polling errors */ }
@@ -1013,7 +1003,7 @@ private extension AppSessionViewModel {
                 self.choresViewModel.replaceAvailableKids(with: snapshot.kids)
                 self.choresViewModel.replacePredefinedChores(with: predefinedChores)
                 self.lastChoreAssignments = Dictionary(
-                    uniqueKeysWithValues: snapshot.chores.map { ($0.id, Set($0.assignedTo)) }
+                    uniqueKeysWithValues: snapshot.chores.map { ($0.id, Set($0.assignees.map(\.userId))) }
                 )
                 self.rewardsViewModel.replace(rewards: snapshot.rewards)
                 self.familyWallet = walletSnapshot.wallet
@@ -1229,7 +1219,7 @@ private extension AppSessionViewModel {
         var results: [(UUID, Set<String>)] = []
         for chore in chores {
             let prev = lastChoreAssignments[chore.id] ?? Set<String>()
-            let current = Set(chore.assignedTo)
+            let current = Set(chore.assignees.map(\.userId))
             let added = current.subtracting(prev)
             if !added.isEmpty {
                 results.append((chore.id, added))
@@ -1239,7 +1229,7 @@ private extension AppSessionViewModel {
     }
 
     private func updateAssignmentSnapshot(with chores: [Chore]) {
-        lastChoreAssignments = Dictionary(uniqueKeysWithValues: chores.map { ($0.id, Set($0.assignedTo)) })
+        lastChoreAssignments = Dictionary(uniqueKeysWithValues: chores.map { ($0.id, Set($0.assignees.map(\.userId))) })
     }
 
     func processOverdueChores() async {
@@ -1440,7 +1430,7 @@ extension AppSessionViewModel {
         self.choresViewModel.replacePredefinedChores(with: cachedPredefinedChores ?? [])
         self.rewardsViewModel.replace(rewards: snapshot.rewards)
         self.lastChoreAssignments = Dictionary(
-            uniqueKeysWithValues: snapshot.chores.map { ($0.id, Set($0.assignedTo)) }
+            uniqueKeysWithValues: snapshot.chores.map { ($0.id, Set($0.assignees.map(\.userId))) }
         )
         self.state = .parent(profile)
         scheduleParentConfigPreloadIfNeeded()

@@ -81,16 +81,16 @@ private extension FamilyViewModel {
 
         for chore in choresViewModel.chores {
             var updatedChore = chore
-            var assignees = Set(updatedChore.assignedTo)
+            var assigneeIds = Set(updatedChore.assignees.map(\.userId))
 
             if selectedChoreIDs.contains(chore.id) {
-                if assignees.insert(kidId).inserted {
-                    updatedChore.setAssignedUserIds(choresViewModel.orderedAssigneeIds(from: assignees))
+                if assigneeIds.insert(kidId).inserted {
+                    updatedChore.setAssignedUserIds(choresViewModel.orderedAssigneeIds(from: assigneeIds))
                     choresViewModel.update(updatedChore)
                 }
             } else {
-                if assignees.remove(kidId) != nil {
-                    updatedChore.setAssignedUserIds(choresViewModel.orderedAssigneeIds(from: assignees))
+                if assigneeIds.remove(kidId) != nil {
+                    updatedChore.setAssignedUserIds(choresViewModel.orderedAssigneeIds(from: assigneeIds))
                     choresViewModel.update(updatedChore)
                 }
             }

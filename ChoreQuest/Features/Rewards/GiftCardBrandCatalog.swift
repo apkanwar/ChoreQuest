@@ -121,8 +121,6 @@ enum GiftCardCatalog {
         )
     ]
 
-    static let items = previewItems
-
     static func supportedCurrencyCode(from currencyCode: String?) -> String? {
         guard let currencyCode else { return nil }
         let normalized = currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -134,45 +132,14 @@ enum GiftCardCatalog {
         return defaultCountryCode
     }
 
-    static func fallbackItems(for currencyCode: String?) -> [GiftCardCatalogItem] {
-        guard let supportedCurrency = supportedCurrencyCode(from: currencyCode) else {
-            return []
-        }
-        return items.filter { supportedCurrencyCode(from: $0.currencyCode) == supportedCurrency }
-    }
-
-    static func fallbackItem(
-        provider: GiftCardProvider = .manual,
-        brandCode: String? = nil,
-        brandImageURL: String? = nil,
-        brandName: String,
-        currencyCode: String
-    ) -> GiftCardCatalogItem {
-        if let existing = item(named: brandName, brandCode: brandCode) {
-            return existing
-        }
-        return GiftCardCatalogItem(
-            provider: provider,
-            brandCode: brandCode?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? brandName.lowercased().replacingOccurrences(of: " ", with: "-"),
-            displayName: brandName,
-            brandImageURL: brandImageURL,
-            fallbackIcon: fallbackIcon(for: brandName, brandCode: brandCode),
-            countryCode: countryCode(for: currencyCode),
-            currencyCode: currencyCode,
-            minValueMinor: 100,
-            maxValueMinor: 50_000,
-            allowedValuesMinor: defaultRewardAmountsMinor
-        )
-    }
-
     static func item(named brandName: String, brandCode: String? = nil) -> GiftCardCatalogItem? {
         if let brandCode {
-            if let matchedByCode = items.first(where: { $0.brandCode.localizedCaseInsensitiveCompare(brandCode) == .orderedSame }) {
+            if let matchedByCode = previewItems.first(where: { $0.brandCode.localizedCaseInsensitiveCompare(brandCode) == .orderedSame }) {
                 return matchedByCode
             }
         }
         let normalizedBrandName = normalizedBrandLookupKey(brandName)
-        return items.first {
+        return previewItems.first {
             normalizedBrandLookupKey($0.displayName) == normalizedBrandName
         }
     }

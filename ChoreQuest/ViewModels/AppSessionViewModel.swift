@@ -799,7 +799,7 @@ private extension AppSessionViewModel {
                         let submissions = try await self.firestoreService.fetchSubmissions(familyId: familyId)
                         if let latest = submissions.first, latest.createdAt > Date().addingTimeInterval(-35) {
                             await MainActor.run {
-                                let kidName = self.familyViewModel.kids.first(where: { $0.id == latest.kidUid })?.name ?? "Kid"
+                                _ = self.familyViewModel.kids.first(where: { $0.id == latest.kidUid })?.name ?? "Kid"
                                 if let urlString = latest.photoURL, let url = URL(string: urlString) {
                                     self.deepLink = .submissionPhoto(submissionId: latest.id, photoURL: url)
                                 }

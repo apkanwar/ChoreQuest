@@ -7,8 +7,11 @@ private enum WalletCurrencyDisplay {
     static func string(fromMinor amountMinor: Int, currencyCode: String) -> String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .currency
-        formatter.currencyCode = currencyCode
-        formatter.currencySymbol = ["USD", "CAD"].contains(currencyCode) ? "$" : formatter.currencySymbol
+        let resolvedCurrencyCode = normalizedCurrencyCode(from: currencyCode)
+        formatter.currencyCode = resolvedCurrencyCode
+        if ["USD", "CAD"].contains(resolvedCurrencyCode) {
+            formatter.currencySymbol = "$"
+        }
         formatter.maximumFractionDigits = 2
         formatter.minimumFractionDigits = 2
 
@@ -17,14 +20,20 @@ private enum WalletCurrencyDisplay {
     }
 
     static func symbol(for currencyCode: String) -> String {
-        if ["USD", "CAD"].contains(currencyCode) {
+        let resolvedCurrencyCode = normalizedCurrencyCode(from: currencyCode)
+        if ["USD", "CAD"].contains(resolvedCurrencyCode) {
             return "$"
         }
 
         let formatter = NumberFormatter()
         formatter.numberStyle = .currency
-        formatter.currencyCode = currencyCode
-        return formatter.currencySymbol
+        formatter.currencyCode = resolvedCurrencyCode
+        return formatter.currencySymbol ?? resolvedCurrencyCode
+    }
+
+    private static func normalizedCurrencyCode(from currencyCode: String) -> String {
+        let trimmed = currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return trimmed.isEmpty ? GiftCardCatalog.defaultCurrencyCode : trimmed
     }
 }
 
@@ -57,7 +66,7 @@ struct ParentWalletView: View {
 
     let showsDismissButton: Bool
 
-    @State private var isShowingTopUp = false
+    @State private var isPresentingTopUp = false
     @State private var isLoadingPaymentMethods = false
 #if canImport(StripePaymentSheet)
     @State private var customerSheet: CustomerSheet?
@@ -89,7 +98,7 @@ struct ParentWalletView: View {
             .refreshable {
                 await session.refreshFamilyFromServer()
             }
-            .navigationDestination(isPresented: $isShowingTopUp) {
+            .sheet(isPresented: $isPresentingTopUp) {
                 WalletTopUpSheet()
                     .environmentObject(session)
             }
@@ -104,7 +113,7 @@ private extension ParentWalletView {
                 Text("\(walletAmountString(fromMinor: session.familyWallet.availableMinor, currencyCode: session.familyWallet.currencyCode)) \(session.familyWallet.currencyCode)")
                     .font(.system(size: 34, weight: .bold, design: .rounded))
                 Button {
-                    isShowingTopUp = true
+                    isPresentingTopUp = true
                 } label: {
                     Text("Add Funds")
                         .frame(maxWidth: .infinity)
@@ -327,19 +336,34 @@ private struct WalletTopUpSheet: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @Environment(\.dismiss) private var dismiss
 
-    @State private var amountText = "10.00"
+    @State private var amountText = "25.00"
     @State private var isPresentingCheckout = false
     @State private var isFinalizingTopUp = false
 #if canImport(StripePaymentSheet)
     @State private var paymentSheet: PaymentSheet?
 #endif
 
-    private let minimumTopUpMinor = 1_000
-
     var body: some View {
         NavigationStack {
             Form {
-                amountSection
+                LabeledContent("Amount") {
+                    HStack(spacing: 8) {
+                        Text(WalletCurrencyDisplay.symbol(for: session.familyWallet.currencyCode))
+                        TextField("0.00", text: $amountText)
+#if os(iOS)
+                            .keyboardType(.decimalPad)
+#endif
+                            .multilineTextAlignment(.trailing)
+                            .onChange(of: amountText) { _, newValue in
+                                let sanitized = sanitizeAmountText(newValue)
+                                if sanitized != newValue {
+                                    amountText = sanitized
+                                }
+                            }
+                        Text(session.familyWallet.currencyCode)
+                            .foregroundStyle(.secondary)
+                    }
+                }
 
                 if isFinalizingTopUp {
                     Section {
@@ -368,34 +392,8 @@ private struct WalletTopUpSheet: View {
                 .padding(.top, 8)
                 .padding(.bottom, 12)
                 .background(.ultraThinMaterial)
-                .disabled(isPresentingCheckout || isFinalizingTopUp || !canPurchase)
+                .disabled(isPresentingCheckout || isFinalizingTopUp || purchaseAmountMinor <= 0)
             }
-        }
-    }
-
-    private var amountSection: some View {
-        Section {
-            LabeledContent("Top-Up") {
-                HStack(spacing: 8) {
-                    Text(WalletCurrencyDisplay.symbol(for: session.familyWallet.currencyCode))
-                        .foregroundStyle(.secondary)
-                    TextField("10.00", text: $amountText)
-                        .multilineTextAlignment(.trailing)
-#if os(iOS)
-                        .keyboardType(.decimalPad)
-#endif
-                        .frame(width: 96)
-                }
-            }
-            if let validationMessage {
-                Text(validationMessage)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
-        } header: {
-            Text("Amount")
-        } footer: {
-            Text("Minimum top-up is \(WalletCurrencyDisplay.string(fromMinor: minimumTopUpMinor, currencyCode: session.familyWallet.currencyCode)) \(session.familyWallet.currencyCode).")
         }
     }
 
@@ -406,21 +404,13 @@ private struct WalletTopUpSheet: View {
             session.errorMessage = "Unable to open Stripe checkout right now."
             return
         }
-        guard let amountMinor = parsedAmountMinor else {
-            session.errorMessage = "Enter a valid amount."
-            return
-        }
-        guard amountMinor >= minimumTopUpMinor else {
-            session.errorMessage = "Minimum wallet top-up is \(WalletCurrencyDisplay.string(fromMinor: minimumTopUpMinor, currencyCode: session.familyWallet.currencyCode))."
-            return
-        }
 
         await MainActor.run {
             isPresentingCheckout = true
         }
 
         do {
-            let checkoutSession = try await session.createWalletTopUpCheckoutSession(amountMinor: amountMinor)
+            let checkoutSession = try await session.createWalletTopUpCheckoutSession(amountMinor: purchaseAmountMinor)
             STPAPIClient.shared.publishableKey = checkoutSession.publishableKey
 
             var configuration = PaymentSheet.Configuration()
@@ -490,51 +480,38 @@ private struct WalletTopUpSheet: View {
     }
     #endif
 
-    private var parsedAmountMinor: Int? {
-        parseAmountMinor(from: amountText)
-    }
-
-    private var canPurchase: Bool {
-        guard let parsedAmountMinor else { return false }
-        return parsedAmountMinor >= minimumTopUpMinor
-    }
-
-    private var validationMessage: String? {
+    private var purchaseAmountMinor: Int {
         let trimmed = amountText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        guard let parsedAmountMinor else {
-            return "Enter a valid amount."
-        }
-        guard parsedAmountMinor >= minimumTopUpMinor else {
-            return "Minimum top-up is \(WalletCurrencyDisplay.string(fromMinor: minimumTopUpMinor, currencyCode: session.familyWallet.currencyCode))."
-        }
-        return nil
+        guard !trimmed.isEmpty else { return 0 }
+
+        let normalized = trimmed.replacingOccurrences(of: ",", with: "")
+        guard let value = Double(normalized), value > 0 else { return 0 }
+        return Int((value * 100).rounded())
     }
 
-    private func parseAmountMinor(from value: String) -> Int? {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+    private func sanitizeAmountText(_ value: String) -> String {
+        var result = ""
+        var hasSeparator = false
+        var fractionDigits = 0
 
-        let sanitized = trimmed
-            .replacingOccurrences(of: ",", with: ".")
-            .filter { $0.isNumber || $0 == "." }
+        for character in value {
+            if character.isNumber {
+                if hasSeparator {
+                    guard fractionDigits < 2 else { continue }
+                    fractionDigits += 1
+                }
+                result.append(character)
+                continue
+            }
 
-        guard !sanitized.isEmpty,
-              sanitized.filter({ $0 == "." }).count <= 1,
-              let decimalAmount = Decimal(string: sanitized, locale: Locale(identifier: "en_US_POSIX")),
-              decimalAmount > 0 else {
-            return nil
+            if character == "." || character == "," {
+                guard !hasSeparator else { continue }
+                hasSeparator = true
+                result = result.isEmpty ? "0." : result + "."
+            }
         }
 
-        var amountMinorDecimal = decimalAmount * 100
-        var roundedMinor = Decimal()
-        NSDecimalRound(&roundedMinor, &amountMinorDecimal, 0, .plain)
-        guard roundedMinor == amountMinorDecimal else {
-            return nil
-        }
-
-        let amountMinor = NSDecimalNumber(decimal: roundedMinor).intValue
-        return amountMinor > 0 ? amountMinor : nil
+        return result
     }
 
     private var actionButtonTitle: String {
@@ -544,10 +521,7 @@ private struct WalletTopUpSheet: View {
         if isPresentingCheckout {
             return "Opening Checkout..."
         }
-        guard let parsedAmountMinor else {
-            return "Purchase"
-        }
-        return "Purchase \(WalletCurrencyDisplay.string(fromMinor: parsedAmountMinor, currencyCode: session.familyWallet.currencyCode))"
+        return "Purchase"
     }
 }
 

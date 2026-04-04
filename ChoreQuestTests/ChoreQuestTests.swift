@@ -450,7 +450,7 @@ struct ChoreQuestTests {
     }
 
     @Test
-    func legacyAssignedToShapeHydratesPerAssigneeDueDates() throws {
+    func assignedToInitializerHydratesPerAssigneeDueDates() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
         let today = calendar.startOfDay(for: Date())
@@ -493,13 +493,14 @@ struct ChoreQuestTests {
         let fixture = try await ParentSessionFixture.make(parent: parent, service: service)
 
         await fixture.session.reloadFamilyDataForTesting(familyId: family.id)
+        await fixture.session.ensureParentConfigLoaded()
 
         #expect(fixture.choresViewModel.predefinedChores == configuredTemplates)
     }
 
     @Test
     @MainActor
-    func predefinedChoreFetchUsesCacheAndFallsBackWhenBackendTemplatesAreEmpty() async throws {
+    func predefinedChoreFetchUsesCacheAndReturnsEmptyWhenBackendTemplatesBecomeEmpty() async throws {
         let service = MockFirestoreService.shared
         service.resetForTesting()
 
@@ -525,7 +526,49 @@ struct ChoreQuestTests {
         #expect(cachedFetch == configuredTemplates)
 
         let refreshedFetch = await fixture.session.fetchPredefinedChores(forceRefresh: true)
-        #expect(refreshedFetch == PredefinedChoreTemplate.fallbackItems)
+        #expect(refreshedFetch.isEmpty)
+    }
+
+    @Test
+    @MainActor
+    func parentConfigPreloadAndRepeatedFetchesOnlyReadEachConfigOncePerSession() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        service.configureMockPredefinedChores([
+            PredefinedChoreTemplate(name: "Sweep Floor", icon: "🧹"),
+            PredefinedChoreTemplate(name: "Feed Pet", icon: "🐶"),
+        ])
+        service.configureMockGiftBit(catalogItems: [
+            GiftCardCatalogItem(
+                provider: .giftbit,
+                brandCode: "timhortonsca",
+                displayName: "Tim Hortons",
+                brandImageURL: nil,
+                fallbackIcon: "☕",
+                countryCode: "CA",
+                currencyCode: "CAD",
+                minValueMinor: 500,
+                maxValueMinor: 10_000,
+                allowedValuesMinor: [500, 1_000, 2_500]
+            )
+        ])
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Config Cache Test", owner: parent)
+        let fixture = try await ParentSessionFixture.make(parent: parent, service: service)
+
+        await fixture.session.reloadFamilyDataForTesting(familyId: family.id)
+        await fixture.session.ensureParentConfigLoaded()
+        _ = await fixture.session.fetchPredefinedChores()
+        _ = await fixture.session.fetchGiftCardCatalog()
+        await fixture.session.ensureParentConfigLoaded()
+
+        #expect(service.mockPredefinedChoreFetches() == 1)
+        #expect(service.mockGiftCardCatalogFetches() == 1)
     }
 
     @Test

@@ -67,6 +67,12 @@ private extension AddChoreSheet {
     var detailsSection: some View {
         Section("Details") {
             choreNameField
+            if let errorMessage = session.predefinedChoresLoadErrorMessage,
+               viewModel.predefinedChores.isEmpty {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
             DatePicker("Due date", selection: $dueDate, in: minDueDate..., displayedComponents: .date)
             Picker("Frequency", selection: $frequency) {
                 ForEach(Chore.Frequency.allCases) { freq in

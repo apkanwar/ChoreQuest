@@ -16,7 +16,7 @@ struct AddRewardSheet: View {
     @State private var icon: String = "🎁"
     @State private var loadedGiftCardItems: [GiftCardCatalogItem] = []
     @State private var selectedGiftCardBrandId: String = ""
-    @State private var selectedGiftCardValueMinor: Int? = GiftCardCatalog.defaultRewardAmountsMinor.first
+    @State private var selectedGiftCardValueMinor: Int?
     @State private var isLoadingGiftCardCatalog = false
     @FocusState private var emojiFieldFocused: Bool
 
@@ -104,6 +104,11 @@ private extension AddRewardSheet {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Gift cards use the family wallet balance.")
                 Text("A \(GiftCardPricing.serviceFeeDescriptionText) service fee is applied to all gift card rewards.")
+                if let errorMessage = session.giftCardCatalogLoadErrorMessage,
+                   giftCardItems.isEmpty {
+                    Text(errorMessage)
+                        .foregroundStyle(.orange)
+                }
             }
         }
     }
@@ -282,7 +287,7 @@ private extension AddRewardSheet {
         isLoadingGiftCardCatalog = true
         defer { isLoadingGiftCardCatalog = false }
 
-        let fetchedItems = await session.fetchGiftCardCatalog(forceRefresh: true)
+        let fetchedItems = await session.fetchGiftCardCatalog()
         loadedGiftCardItems = fetchedItems
         if !giftCardItems.contains(where: { $0.id == selectedGiftCardBrandId }) {
             selectedGiftCardBrandId = giftCardItems.first?.id ?? ""

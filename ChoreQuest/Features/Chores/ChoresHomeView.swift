@@ -1,7 +1,11 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct ChoresHomeView: View {
     @EnvironmentObject private var viewModel: ChoresViewModel
+    @EnvironmentObject private var session: AppSessionViewModel
 
     @State private var selectedChore: Chore?
     @State private var isSelectingForDeletion = false
@@ -40,6 +44,7 @@ struct ChoresHomeView: View {
                 Text("This will remove \(selectedChoreIDs.count) chore\(selectedChoreIDs.count == 1 ? "" : "s").")
             }
             .toolbar { toolbar }
+            .refreshable { await refreshChores() }
         }
     }
 }
@@ -163,6 +168,20 @@ private extension ChoresHomeView {
             viewModel.remove(chore)
         }
         exitSelectionMode()
+    }
+
+    func refreshChores() async {
+        #if canImport(UIKit)
+        await MainActor.run {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        #endif
+        await session.refreshFamilyFromServer()
+        #if canImport(UIKit)
+        await MainActor.run {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+        #endif
     }
 }
 

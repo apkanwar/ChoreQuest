@@ -15,7 +15,6 @@ struct KidChoresView: View {
     @State private var isPresentingSettings = false
     @State private var submittedChoreIDs: Set<UUID> = []
     @State private var isRefreshingSubmissions = false
-    @State private var isRefreshingWallet = false
 
     private let submissionsRefresh = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
 
@@ -30,26 +29,19 @@ struct KidChoresView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    guard !isRefreshingWallet else { return }
-                    Task {
-                        await MainActor.run { isRefreshingWallet = true }
-                        await session.refreshFamilyFromServer()
-                        await refreshSubmitted()
-                        await MainActor.run { isRefreshingWallet = false }
+                    Button {
+                        // TODO: Show stars wallet
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "star.circle.fill")
+                                .imageScale(.large)
+                            Text("\(currentKidStars)")
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(Color.yellow)
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "star.circle.fill")
-                            .imageScale(.large)
-                        Text("\(currentKidStars)")
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(Color.yellow)
+                    .accessibilityLabel("Stars \(currentKidStars)")
                 }
-                .accessibilityLabel("Stars \(currentKidStars)")
-                .disabled(isRefreshingWallet)
-            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { isPresentingSettings = true } label: {
                     Image(systemName: "gearshape")

@@ -16,13 +16,13 @@ struct EditRewardSheet: View {
 
     init(reward: Reward, viewModel: RewardsViewModel) {
         _draft = State(initialValue: reward)
+        let normalizedBrandCode = reward.giftCardConfig?.brandCode?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
         _selectedGiftCardBrandId = State(
-            initialValue: GiftCardCatalog.item(
-                named: reward.giftCardConfig?.brandName ?? "",
-                brandCode: reward.giftCardConfig?.brandCode
-            )?.id ?? reward.giftCardConfig?.brandCode ?? reward.giftCardConfig?.brandName.lowercased().replacingOccurrences(of: " ", with: "-") ?? ""
+            initialValue: normalizedBrandCode.map { "\(reward.giftCardConfig?.provider.rawValue ?? GiftCardProvider.manual.rawValue)-\($0)" } ?? ""
         )
-        _selectedGiftCardValueMinor = State(initialValue: reward.giftCardConfig?.displayValueMinor ?? GiftCardCatalog.defaultRewardAmountsMinor.first)
+        _selectedGiftCardValueMinor = State(initialValue: reward.giftCardConfig?.displayValueMinor)
         self.viewModel = viewModel
     }
 
@@ -104,6 +104,11 @@ private extension EditRewardSheet {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Gift cards use the family wallet balance.")
                 Text("A \(GiftCardPricing.serviceFeeDescriptionText) service fee is applied to all gift card rewards.")
+                if let errorMessage = session.giftCardCatalogLoadErrorMessage,
+                   loadedGiftCardItems.isEmpty {
+                    Text(errorMessage)
+                        .foregroundStyle(.orange)
+                }
             }
         }
     }
@@ -197,12 +202,21 @@ private extension EditRewardSheet {
     var fallbackSelectedGiftCardItem: GiftCardCatalogItem? {
         guard let config = draft.giftCardConfig else { return nil }
         guard !config.brandName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return GiftCardCatalog.fallbackItem(
+        let trimmedBrandCode = config.brandCode?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedBrandCode = (trimmedBrandCode?.isEmpty == false ? trimmedBrandCode : nil)
+            ?? config.brandName.lowercased().replacingOccurrences(of: " ", with: "-")
+        let resolvedValueMinor = max(1, config.displayValueMinor)
+        return GiftCardCatalogItem(
             provider: config.provider,
-            brandCode: config.brandCode,
+            brandCode: normalizedBrandCode,
+            displayName: config.brandName,
             brandImageURL: config.brandImageURL,
-            brandName: config.brandName,
-            currencyCode: config.currencyCode
+            fallbackIcon: GiftCardCatalog.fallbackIcon(for: config.brandName, brandCode: config.brandCode),
+            countryCode: GiftCardCatalog.countryCode(for: config.currencyCode),
+            currencyCode: config.currencyCode,
+            minValueMinor: resolvedValueMinor,
+            maxValueMinor: resolvedValueMinor,
+            allowedValuesMinor: [resolvedValueMinor]
         )
     }
 
@@ -281,7 +295,7 @@ private extension EditRewardSheet {
         isLoadingGiftCardCatalog = true
         defer { isLoadingGiftCardCatalog = false }
 
-        let fetchedItems = await session.fetchGiftCardCatalog(forceRefresh: true)
+        let fetchedItems = await session.fetchGiftCardCatalog()
         loadedGiftCardItems = fetchedItems
         if !giftCardItems.contains(where: { $0.id == selectedGiftCardBrandId }) {
             selectedGiftCardBrandId = fallbackSelectedGiftCardItem?.id ?? giftCardItems.first?.id ?? ""

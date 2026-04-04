@@ -12,19 +12,19 @@ struct KidRewardsScreen: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    // TODO: Show stars wallet
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "star.circle.fill")
-                            .imageScale(.large)
-                        Text("\(currentKidStars)")
-                            .monospacedDigit()
+                    Button {
+                        // TODO: Show stars wallet
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "star.circle.fill")
+                                .imageScale(.large)
+                            Text("\(currentKidStars)")
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(Color.yellow)
                     }
-                    .foregroundStyle(Color.yellow)
+                    .accessibilityLabel("Stars \(currentKidStars)")
                 }
-                .accessibilityLabel("Stars \(currentKidStars)")
-            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { isPresentingSettings = true } label: {
                     Image(systemName: "gearshape")

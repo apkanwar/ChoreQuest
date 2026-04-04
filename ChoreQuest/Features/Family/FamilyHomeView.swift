@@ -227,7 +227,17 @@ private extension FamilyHomeView {
     }
 
     func refreshFamily() async {
-        session.loadFamilyIfNeeded()
+        #if canImport(UIKit)
+        await MainActor.run {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        #endif
+        await session.refreshFamilyFromServer()
+        #if canImport(UIKit)
+        await MainActor.run {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+        #endif
     }
 }
 

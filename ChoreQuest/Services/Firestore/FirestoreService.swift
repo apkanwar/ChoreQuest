@@ -22,7 +22,7 @@ protocol FirestoreService {
     func fetchFamilyWalletSnapshot(familyId: String) async throws -> FamilyWalletSnapshot
     func fetchWalletTopUpRecord(familyId: String, topUpId: String) async throws -> WalletTopUpRecord?
     func fetchPredefinedChores() async throws -> [PredefinedChoreTemplate]
-    func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem]
+    func fetchGiftCardCatalog(currencyCode: String) async throws -> [GiftCardCatalogItem]
     func fetchGiftCardVaultItems(familyId: String, userId: String, role: UserRole) async throws -> [GiftCardVaultItem]
     func fetchUserRoleInFamily(familyId: String, userId: String) async throws -> UserRole?
 
@@ -85,6 +85,7 @@ import FirebaseFunctions
 
 final class FirebaseFirestoreService: FirestoreService {
     private enum Collection {
+        static let appConfig = "appConfig"
         static let users = "users"
         static let families = "families"
         static let chores = "chores"
@@ -468,43 +469,54 @@ final class FirebaseFirestoreService: FirestoreService {
     }
 
     func fetchPredefinedChores() async throws -> [PredefinedChoreTemplate] {
-#if canImport(FirebaseFunctions)
-        let callable = functions.httpsCallable("fetchChoreTemplates")
-        let result = try await callable.call()
-        guard
-            let data = result.data as? [String: Any],
-            let rawItems = data["items"] as? [[String: Any]]
-        else {
+        let snapshot = try await db.collection(Collection.appConfig).document("choreTemplates").getDocument()
+        guard snapshot.exists else {
             throw NSError(
                 domain: "FirebaseFirestoreService",
                 code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "Invalid predefined chore response."]
+                userInfo: [NSLocalizedDescriptionKey: "The predefined chore catalog is unavailable."]
             )
         }
+
+        let data = snapshot.data() ?? [:]
+        guard let rawItems = data["items"] as? [[String: Any]] else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "The predefined chore catalog is invalid."]
+            )
+        }
+
         return rawItems.compactMap(decodePredefinedChoreTemplate)
-#else
-        return PredefinedChoreTemplate.fallbackItems
-#endif
     }
 
-    func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem] {
-#if canImport(FirebaseFunctions)
-        let callable = functions.httpsCallable("fetchGiftCardCatalog")
-        let result = try await callable.call()
-        guard
-            let data = result.data as? [String: Any],
-            let rawItems = data["items"] as? [[String: Any]]
-        else {
+    func fetchGiftCardCatalog(currencyCode: String) async throws -> [GiftCardCatalogItem] {
+        let normalizedCurrencyCode = currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let snapshot = try await db.collection(Collection.appConfig).document("giftCardProvider").getDocument()
+        guard snapshot.exists else {
             throw NSError(
                 domain: "FirebaseFirestoreService",
                 code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "Invalid gift card catalog response."]
+                userInfo: [NSLocalizedDescriptionKey: "The gift card catalog is unavailable."]
             )
         }
-        return rawItems.compactMap(decodeGiftCardCatalogItem)
-#else
-        return GiftCardCatalog.previewItems
-#endif
+
+        let data = snapshot.data() ?? [:]
+        let rawItems: [[String: Any]]
+        if let byCurrency = data["catalogCacheByCurrency"] as? [String: Any],
+           let currencyItems = byCurrency[normalizedCurrencyCode] as? [[String: Any]] {
+            rawItems = currencyItems
+        } else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "The gift card catalog is invalid."]
+            )
+        }
+
+        let rewardAmountsMinor = decodeIntegerArray(data["rewardAmountsMinor"])
+        let decodedItems = rawItems.compactMap(decodeGiftCardCatalogItem)
+        return applyConfiguredRewardAmounts(decodedItems, rewardAmountsMinor: rewardAmountsMinor)
     }
 
     func fetchGiftCardVaultItems(familyId: String, userId: String, role: UserRole) async throws -> [GiftCardVaultItem] {
@@ -669,17 +681,11 @@ final class FirebaseFirestoreService: FirestoreService {
             let choresSnap = try await familyRef.collection(Collection.chores).getDocuments()
             for doc in choresSnap.documents {
                 let data = doc.data()
-                let assigned = data["assignedTo"] as? [String] ?? []
-                let dueDate = (data["dueDate"] as? Timestamp)?.dateValue() ?? Date()
-                let assignees = decodeAssignees(data["assignees"], fallbackDueDate: dueDate, legacyAssignedTo: assigned)
+                let assignees = decodeAssignees(data["assignees"])
                 let filteredAssignees = assignees.filter { $0.userId != profile.id }
                 if filteredAssignees.count != assignees.count {
-                    let filteredAssignedIds = filteredAssignees.map(\.userId)
-                    let persistedDueDate = filteredAssignees.map(\.dueDate).min() ?? dueDate
                     try await doc.reference.setData([
-                        "assignedTo": filteredAssignedIds,
                         "assignees": encodeAssignees(filteredAssignees),
-                        "dueDate": Timestamp(date: persistedDueDate),
                         "updatedAt": FieldValue.serverTimestamp()
                     ], merge: true)
                 }
@@ -972,9 +978,7 @@ final class FirebaseFirestoreService: FirestoreService {
             let ref = choresRef.document(chore.id.uuidString)
             let data: [String: Any] = [
                 "name": chore.name,
-                "assignedTo": chore.assignedTo,
                 "assignees": encodeAssignees(chore.assignees),
-                "dueDate": Timestamp(date: chore.dueDate),
                 "rewardStars": chore.rewardStars,
                 "punishmentStars": chore.punishmentStars,
                 "frequency": chore.frequency.rawValue,
@@ -1492,10 +1496,8 @@ final class FirebaseFirestoreService: FirestoreService {
 
     private func decodeChore(id: String, data: [String: Any]) throws -> Chore {
         let name = data["name"] as? String ?? ""
-        let assignedTo = data["assignedTo"] as? [String] ?? []
-        let dueTimestamp = data["dueDate"] as? Timestamp
-        let dueDate = dueTimestamp?.dateValue() ?? Date()
-        let assignees = decodeAssignees(data["assignees"], fallbackDueDate: dueDate, legacyAssignedTo: assignedTo)
+        let assignees = decodeAssignees(data["assignees"])
+        let dueDate = assignees.map(\.dueDate).min() ?? Date()
         let rewardStars = data["rewardStars"] as? Int ?? 0
         let punishmentStars = data["punishmentStars"] as? Int ?? 0
         let frequencyRaw = data["frequency"] as? String ?? Chore.Frequency.once.rawValue
@@ -1532,21 +1534,18 @@ final class FirebaseFirestoreService: FirestoreService {
         }
     }
 
-    private func decodeAssignees(_ rawValue: Any?, fallbackDueDate: Date, legacyAssignedTo: [String]) -> [ChoreAssignee] {
+    private func decodeAssignees(_ rawValue: Any?) -> [ChoreAssignee] {
         if let values = rawValue as? [[String: Any]] {
-            let decoded = values.compactMap { value -> ChoreAssignee? in
+            return values.compactMap { value -> ChoreAssignee? in
                 guard let userId = value["userId"] as? String, !userId.isEmpty else { return nil }
-                let dueDate = (value["dueDate"] as? Timestamp)?.dateValue() ?? fallbackDueDate
+                let dueDate =
+                    (value["dueDate"] as? Timestamp)?.dateValue() ??
+                    (value["dueDate"] as? Date)
+                guard let dueDate else { return nil }
                 return ChoreAssignee(userId: userId, dueDate: dueDate)
             }
-            if !decoded.isEmpty {
-                return decoded
-            }
         }
-
-        return legacyAssignedTo.map { userId in
-            ChoreAssignee(userId: userId, dueDate: fallbackDueDate)
-        }
+        return []
     }
 
     private func encodeGiftCardConfig(_ config: GiftCardConfig) -> [String: Any] {
@@ -1586,6 +1585,25 @@ final class FirebaseFirestoreService: FirestoreService {
         return PredefinedChoreTemplate(name: name, icon: String(icon.prefix(1)))
     }
 
+    private func decodeIntegerArray(_ rawValue: Any?) -> [Int] {
+        guard let rawValues = rawValue as? [Any] else { return [] }
+        return Array(
+            Set(
+                rawValues.compactMap { value -> Int? in
+                    if let intValue = value as? Int {
+                        return intValue
+                    }
+                    if let numberValue = value as? NSNumber {
+                        return numberValue.intValue
+                    }
+                    return nil
+                }
+                .filter { $0 > 0 }
+            )
+        )
+        .sorted()
+    }
+
     private func decodeGiftCardCatalogItem(_ data: [String: Any]) -> GiftCardCatalogItem? {
         let provider = (data["provider"] as? String).flatMap(GiftCardProvider.init(rawValue:)) ?? .giftbit
         let brandCode = (data["brandCode"] as? String) ?? (data["brand_code"] as? String) ?? (data["id"] as? String) ?? ""
@@ -1594,7 +1612,7 @@ final class FirebaseFirestoreService: FirestoreService {
         let countryCode = data["countryCode"] as? String ?? GiftCardCatalog.defaultCountryCode
         let minValueMinor = data["minValueMinor"] as? Int ?? 0
         let maxValueMinor = data["maxValueMinor"] as? Int ?? 0
-        let allowedValuesMinor = data["allowedValuesMinor"] as? [Int]
+        let allowedValuesMinor = decodeIntegerArray(data["allowedValuesMinor"])
         guard !brandCode.isEmpty, !displayName.isEmpty, minValueMinor > 0, maxValueMinor >= minValueMinor else {
             return nil
         }
@@ -1608,8 +1626,38 @@ final class FirebaseFirestoreService: FirestoreService {
             currencyCode: currencyCode,
             minValueMinor: minValueMinor,
             maxValueMinor: maxValueMinor,
-            allowedValuesMinor: allowedValuesMinor
+            allowedValuesMinor: allowedValuesMinor.isEmpty ? nil : allowedValuesMinor
         )
+    }
+
+    private func applyConfiguredRewardAmounts(
+        _ items: [GiftCardCatalogItem],
+        rewardAmountsMinor: [Int]
+    ) -> [GiftCardCatalogItem] {
+        guard !rewardAmountsMinor.isEmpty else { return items }
+        return items.map { item in
+            let baseAllowedValues = item.allowedValuesMinor
+            let configuredAllowedValues = rewardAmountsMinor
+                .filter { amountMinor in
+                    guard amountMinor >= item.minValueMinor, amountMinor <= item.maxValueMinor else {
+                        return false
+                    }
+                    return baseAllowedValues?.contains(amountMinor) ?? true
+                }
+                .prefix(3)
+            return GiftCardCatalogItem(
+                provider: item.provider,
+                brandCode: item.brandCode,
+                displayName: item.displayName,
+                brandImageURL: item.brandImageURL,
+                fallbackIcon: item.fallbackIcon,
+                countryCode: item.countryCode,
+                currencyCode: item.currencyCode,
+                minValueMinor: item.minValueMinor,
+                maxValueMinor: item.maxValueMinor,
+                allowedValuesMinor: Array(configuredAllowedValues)
+            )
+        }
     }
 
     private func decodeFamilyWallet(data: [String: Any]) -> FamilyWallet {
@@ -1734,8 +1782,10 @@ final class MockFirestoreService: FirestoreService {
     private var storedWalletTopUpsByFamily: [String: [String: WalletTopUpRecord]] = [:]
     private var storedBillingCustomerIdByParent: [String: String] = [:]
     private var storedGiftCardVaultByFamily: [String: [GiftCardVaultItem]] = [:]
-    private var storedPredefinedChoreTemplates: [PredefinedChoreTemplate] = PredefinedChoreTemplate.fallbackItems
-    private var storedGiftCardCatalogItems: [GiftCardCatalogItem] = GiftCardCatalog.previewItems
+    private var storedPredefinedChoreTemplates: [PredefinedChoreTemplate] = []
+    private var storedGiftCardCatalogItems: [GiftCardCatalogItem] = []
+    private var mockPredefinedChoreFetchCount = 0
+    private var mockGiftCardCatalogFetchCount = 0
     private var mockGiftBitAvailableFundsMinorByCurrency: [String: Int] = [GiftCardCatalog.defaultCurrencyCode: 0]
     private var mockGiftBitPendingFundsMinorByCurrency: [String: Int] = [GiftCardCatalog.defaultCurrencyCode: 0]
     private var mockGiftBitFundingShouldFail = false
@@ -1757,8 +1807,10 @@ final class MockFirestoreService: FirestoreService {
         storedWalletTopUpsByFamily.removeAll()
         storedBillingCustomerIdByParent.removeAll()
         storedGiftCardVaultByFamily.removeAll()
-        storedPredefinedChoreTemplates = PredefinedChoreTemplate.fallbackItems
-        storedGiftCardCatalogItems = GiftCardCatalog.previewItems
+        storedPredefinedChoreTemplates = []
+        storedGiftCardCatalogItems = []
+        mockPredefinedChoreFetchCount = 0
+        mockGiftCardCatalogFetchCount = 0
         mockGiftBitAvailableFundsMinorByCurrency = [GiftCardCatalog.defaultCurrencyCode: 0]
         mockGiftBitPendingFundsMinorByCurrency = [GiftCardCatalog.defaultCurrencyCode: 0]
         mockGiftBitFundingShouldFail = false
@@ -1795,6 +1847,14 @@ final class MockFirestoreService: FirestoreService {
 
     func configureMockPredefinedChores(_ templates: [PredefinedChoreTemplate]) {
         storedPredefinedChoreTemplates = templates
+    }
+
+    func mockPredefinedChoreFetches() -> Int {
+        mockPredefinedChoreFetchCount
+    }
+
+    func mockGiftCardCatalogFetches() -> Int {
+        mockGiftCardCatalogFetchCount
     }
 
     func mockGiftBitAvailableFunds(currencyCode: String = GiftCardCatalog.defaultCurrencyCode) -> Int {
@@ -2044,11 +2104,16 @@ final class MockFirestoreService: FirestoreService {
     }
 
     func fetchPredefinedChores() async throws -> [PredefinedChoreTemplate] {
-        storedPredefinedChoreTemplates
+        mockPredefinedChoreFetchCount += 1
+        return storedPredefinedChoreTemplates
     }
 
-    func fetchGiftCardCatalog() async throws -> [GiftCardCatalogItem] {
-        storedGiftCardCatalogItems
+    func fetchGiftCardCatalog(currencyCode: String) async throws -> [GiftCardCatalogItem] {
+        mockGiftCardCatalogFetchCount += 1
+        let normalizedCurrencyCode = currencyCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return storedGiftCardCatalogItems.filter {
+            GiftCardCatalog.supportedCurrencyCode(from: $0.currencyCode) == normalizedCurrencyCode
+        }
     }
 
     func fetchGiftCardVaultItems(familyId: String, userId: String, role: UserRole) async throws -> [GiftCardVaultItem] {

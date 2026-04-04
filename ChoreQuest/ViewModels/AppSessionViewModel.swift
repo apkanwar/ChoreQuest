@@ -54,6 +54,13 @@ final class AppSessionViewModel: ObservableObject {
     private var lastChoreAssignments: [UUID: Set<String>] = [:]
     private var cachedPredefinedChores: [PredefinedChoreTemplate]?
     private var cachedGiftCardCatalogByCurrency: [String: [GiftCardCatalogItem]] = [:]
+    private var didResolvePredefinedChoresForSession = false
+    private var didResolveGiftCardCatalogCurrencies = Set<String>()
+    private var didScheduleParentConfigPreload = false
+    private var predefinedChoresFetchTask: Task<[PredefinedChoreTemplate], Never>?
+    private var giftCardCatalogFetchTasksByCurrency: [String: Task<[GiftCardCatalogItem], Never>] = [:]
+    @Published private(set) var predefinedChoresLoadErrorMessage: String?
+    @Published private(set) var giftCardCatalogLoadErrorMessage: String?
 
     var shouldPresentGlobalErrorAlert: Bool {
         guard let errorMessage else { return false }
@@ -201,6 +208,7 @@ final class AppSessionViewModel: ObservableObject {
                 self.profile = updatedProfile
                 await loadFamilyData(familyId: family.id)
                 state = .parent(updatedProfile)
+                scheduleParentConfigPreloadIfNeeded()
                 registerPushNotificationsIfNeeded()
             } catch {
                 handle(error)
@@ -234,6 +242,7 @@ final class AppSessionViewModel: ObservableObject {
                 switch result.role {
                 case .parent:
                     state = .parent(updatedProfile)
+                    scheduleParentConfigPreloadIfNeeded()
                 case .kid:
                     state = .kid(updatedProfile)
                 }
@@ -543,47 +552,87 @@ final class AppSessionViewModel: ObservableObject {
     }
 
     func fetchPredefinedChores(forceRefresh: Bool = false) async -> [PredefinedChoreTemplate] {
-        if !forceRefresh,
-           let cachedPredefinedChores,
-           !cachedPredefinedChores.isEmpty {
-            return cachedPredefinedChores
+        if !forceRefresh, didResolvePredefinedChoresForSession {
+            return cachedPredefinedChores ?? []
+        }
+        if !forceRefresh, let task = predefinedChoresFetchTask {
+            return await task.value
         }
 
-        do {
-            let fetchedItems = try await firestoreService.fetchPredefinedChores()
-            let resolvedItems = fetchedItems.isEmpty ? PredefinedChoreTemplate.fallbackItems : fetchedItems
-            cachedPredefinedChores = resolvedItems
-            return resolvedItems
-        } catch {
-            let fallbackItems = PredefinedChoreTemplate.fallbackItems
-            cachedPredefinedChores = fallbackItems
-            return fallbackItems
+        let task: Task<[PredefinedChoreTemplate], Never> = Task { @MainActor [weak self] in
+            guard let self else { return [] }
+            defer { self.predefinedChoresFetchTask = nil }
+            do {
+                let fetchedItems = try await self.firestoreService.fetchPredefinedChores()
+                if Task.isCancelled { return [] }
+                self.cachedPredefinedChores = fetchedItems
+                self.didResolvePredefinedChoresForSession = true
+                self.predefinedChoresLoadErrorMessage = nil
+                if self.profile?.role == .parent {
+                    self.choresViewModel.replacePredefinedChores(with: fetchedItems)
+                }
+                return fetchedItems
+            } catch {
+                if Task.isCancelled { return [] }
+                self.didResolvePredefinedChoresForSession = true
+                if let cachedPredefinedChores = self.cachedPredefinedChores {
+                    self.predefinedChoresLoadErrorMessage = nil
+                    return cachedPredefinedChores
+                }
+                self.cachedPredefinedChores = nil
+                self.predefinedChoresLoadErrorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                if self.profile?.role == .parent {
+                    self.choresViewModel.replacePredefinedChores(with: [])
+                }
+                return []
+            }
         }
+        predefinedChoresFetchTask = task
+        return await task.value
     }
 
     func fetchGiftCardCatalog(forceRefresh: Bool = false) async -> [GiftCardCatalogItem] {
         guard let walletCurrencyCode = GiftCardCatalog.supportedCurrencyCode(from: familyWallet.currencyCode) else {
             return []
         }
-        if !forceRefresh,
-           let cachedItems = cachedGiftCardCatalogByCurrency[walletCurrencyCode],
-           !cachedItems.isEmpty {
-            return cachedItems
-        }
-        do {
-            let fetchedItems = try await firestoreService.fetchGiftCardCatalog()
-            let matchingItems = fetchedItems.filter {
-                GiftCardCatalog.supportedCurrencyCode(from: $0.currencyCode) == walletCurrencyCode
-            }
-            if !matchingItems.isEmpty {
-                cachedGiftCardCatalogByCurrency[walletCurrencyCode] = matchingItems
-            } else {
-                cachedGiftCardCatalogByCurrency.removeValue(forKey: walletCurrencyCode)
-            }
-            return matchingItems
-        } catch {
+        if !forceRefresh, didResolveGiftCardCatalogCurrencies.contains(walletCurrencyCode) {
             return cachedGiftCardCatalogByCurrency[walletCurrencyCode] ?? []
         }
+        if !forceRefresh, let task = giftCardCatalogFetchTasksByCurrency[walletCurrencyCode] {
+            return await task.value
+        }
+
+        let task: Task<[GiftCardCatalogItem], Never> = Task { @MainActor [weak self] in
+            guard let self else { return [] }
+            defer { self.giftCardCatalogFetchTasksByCurrency.removeValue(forKey: walletCurrencyCode) }
+            do {
+                let fetchedItems = try await self.firestoreService.fetchGiftCardCatalog(currencyCode: walletCurrencyCode)
+                if Task.isCancelled { return [] }
+                self.cachedGiftCardCatalogByCurrency[walletCurrencyCode] = fetchedItems
+                self.didResolveGiftCardCatalogCurrencies.insert(walletCurrencyCode)
+                self.giftCardCatalogLoadErrorMessage = nil
+                return fetchedItems
+            } catch {
+                if Task.isCancelled { return [] }
+                self.didResolveGiftCardCatalogCurrencies.insert(walletCurrencyCode)
+                if let cachedItems = self.cachedGiftCardCatalogByCurrency[walletCurrencyCode] {
+                    self.giftCardCatalogLoadErrorMessage = nil
+                    return cachedItems
+                }
+                self.cachedGiftCardCatalogByCurrency[walletCurrencyCode] = []
+                self.giftCardCatalogLoadErrorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                return []
+            }
+        }
+        giftCardCatalogFetchTasksByCurrency[walletCurrencyCode] = task
+        return await task.value
+    }
+
+    func ensureParentConfigLoaded() async {
+        guard profile?.role == .parent, profile?.familyId != nil else { return }
+        async let predefinedChores: [PredefinedChoreTemplate] = fetchPredefinedChores()
+        async let giftCardCatalog: [GiftCardCatalogItem] = fetchGiftCardCatalog()
+        _ = await (predefinedChores, giftCardCatalog)
     }
 
     func approveSubmission(_ sub: Submission, giftCardFulfillment: GiftCardFulfillment? = nil) async -> Bool {
@@ -910,6 +959,7 @@ private extension AppSessionViewModel {
                     switch existingProfile.role {
                     case .parent:
                         state = .parent(existingProfile)
+                        scheduleParentConfigPreloadIfNeeded()
                     case .kid:
                         state = .kid(existingProfile)
                     case .none:
@@ -937,19 +987,16 @@ private extension AppSessionViewModel {
     func loadFamilyData(familyId: String) async {
         self.isSyncSuspended = true
         do {
-            let currentProfile = self.profile
             let snapshot = try await firestoreService.fetchFamilySnapshot(familyId: familyId)
-            let predefinedChores = currentProfile?.role == .parent
-                ? await fetchPredefinedChores()
-                : PredefinedChoreTemplate.fallbackItems
+            let predefinedChores = cachedPredefinedChores ?? []
             let walletSnapshot: FamilyWalletSnapshot
-            if currentProfile?.role == .parent {
+            if profile?.role == .parent {
                 walletSnapshot = try await firestoreService.fetchFamilyWalletSnapshot(familyId: familyId)
             } else {
                 walletSnapshot = FamilyWalletSnapshot()
             }
             let giftCards: [GiftCardVaultItem]
-            if let currentProfile, let role = currentProfile.role {
+            if let currentProfile = profile, let role = currentProfile.role {
                 giftCards = try await firestoreService.fetchGiftCardVaultItems(
                     familyId: familyId,
                     userId: currentProfile.id,
@@ -1005,7 +1052,7 @@ private extension AppSessionViewModel {
         familyViewModel.replaceParents([])
         choresViewModel.replace(chores: [])
         choresViewModel.replaceAvailableKids(with: [])
-        choresViewModel.replacePredefinedChores(with: PredefinedChoreTemplate.fallbackItems)
+        choresViewModel.replacePredefinedChores(with: [])
         rewardsViewModel.replace(rewards: [])
         familyWallet = .empty
         walletLedger = []
@@ -1013,6 +1060,15 @@ private extension AppSessionViewModel {
         lastChoreAssignments = [:]
         cachedPredefinedChores = nil
         cachedGiftCardCatalogByCurrency = [:]
+        didResolvePredefinedChoresForSession = false
+        didResolveGiftCardCatalogCurrencies = []
+        didScheduleParentConfigPreload = false
+        predefinedChoresLoadErrorMessage = nil
+        giftCardCatalogLoadErrorMessage = nil
+        predefinedChoresFetchTask?.cancel()
+        predefinedChoresFetchTask = nil
+        giftCardCatalogFetchTasksByCurrency.values.forEach { $0.cancel() }
+        giftCardCatalogFetchTasksByCurrency.removeAll()
     }
 
     func resetSessionForDeletedAccount() {
@@ -1073,6 +1129,15 @@ private extension AppSessionViewModel {
 
     func setProcessing(_ value: Bool) async {
         await MainActor.run { self.isProcessing = value }
+    }
+
+    private func scheduleParentConfigPreloadIfNeeded() {
+        guard profile?.role == .parent, profile?.familyId != nil else { return }
+        guard !didScheduleParentConfigPreload else { return }
+        didScheduleParentConfigPreload = true
+        Task { @MainActor in
+            await self.ensureParentConfigLoaded()
+        }
     }
 
     @MainActor
@@ -1313,6 +1378,12 @@ extension AppSessionViewModel {
         Task { @MainActor in
             session.currentFamily = family
             session.profile = profile
+            session.cachedPredefinedChores = PredefinedChoreTemplate.fallbackItems
+            session.cachedGiftCardCatalogByCurrency[GiftCardCatalog.defaultCurrencyCode] = GiftCardCatalog.previewItems
+            session.didResolvePredefinedChoresForSession = true
+            session.didResolveGiftCardCatalogCurrencies = [GiftCardCatalog.defaultCurrencyCode]
+            session.choresViewModel.replacePredefinedChores(with: PredefinedChoreTemplate.fallbackItems)
+            session.familyWallet = FamilyWallet(currencyCode: GiftCardCatalog.defaultCurrencyCode, availableMinor: 0)
             session.state = .parent(profile)
         }
         return session
@@ -1366,12 +1437,13 @@ extension AppSessionViewModel {
         self.familyViewModel.replaceParents(snapshot.parents)
         self.choresViewModel.replace(chores: snapshot.chores)
         self.choresViewModel.replaceAvailableKids(with: snapshot.kids)
-        self.choresViewModel.replacePredefinedChores(with: cachedPredefinedChores ?? PredefinedChoreTemplate.fallbackItems)
+        self.choresViewModel.replacePredefinedChores(with: cachedPredefinedChores ?? [])
         self.rewardsViewModel.replace(rewards: snapshot.rewards)
         self.lastChoreAssignments = Dictionary(
             uniqueKeysWithValues: snapshot.chores.map { ($0.id, Set($0.assignedTo)) }
         )
         self.state = .parent(profile)
+        scheduleParentConfigPreloadIfNeeded()
     }
 }
 

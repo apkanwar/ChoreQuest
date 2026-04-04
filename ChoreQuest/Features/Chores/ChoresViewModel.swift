@@ -11,7 +11,7 @@ final class ChoresViewModel: ObservableObject {
     init(
         chores: [Chore] = [],
         availableKids: [Kid] = [],
-        predefinedChores: [PredefinedChoreTemplate] = PredefinedChoreTemplate.fallbackItems
+        predefinedChores: [PredefinedChoreTemplate] = []
     ) {
         self.chores = chores
         self.availableKids = availableKids
@@ -29,7 +29,7 @@ final class ChoresViewModel: ObservableObject {
     }
 
     func replacePredefinedChores(with templates: [PredefinedChoreTemplate]) {
-        predefinedChores = templates.isEmpty ? PredefinedChoreTemplate.fallbackItems : templates
+        predefinedChores = templates
     }
 
     func add(_ chore: Chore) {

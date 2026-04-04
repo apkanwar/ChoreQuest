@@ -6,9 +6,6 @@ final class FamilyViewModel: ObservableObject {
     @Published private(set) var kids: [Kid]
     @Published private(set) var parents: [Parent]
 
-    // MARK: - Family/Account
-    @Published var familyInviteCode: String = ""
-
     init(kids: [Kid] = [], parents: [Parent] = []) {
         self.kids = kids
         self.parents = parents
@@ -71,30 +68,6 @@ final class FamilyViewModel: ObservableObject {
         choresViewModel: ChoresViewModel
     ) {
         performAssignmentUpdate(forKidId: kidId, with: selectedChoreIDs, choresViewModel: choresViewModel)
-    }
-
-    // MARK: - Family management stubs
-    func createFamily(named name: String) {
-        // TODO: Implement family creation logic
-        // For now, generate a mock invite code
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        familyInviteCode = String(trimmed.prefix(3)).uppercased() + "-" + UUID().uuidString.prefix(5).uppercased()
-    }
-
-    func joinFamily(with code: String) {
-        // TODO: Implement join logic
-        // For now, accept any non-empty code
-        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        familyInviteCode = trimmed.uppercased()
-    }
-
-    func logout() {
-        // TODO: Implement logout
-        kids.removeAll()
-        parents.removeAll()
-        familyInviteCode = ""
     }
 }
 

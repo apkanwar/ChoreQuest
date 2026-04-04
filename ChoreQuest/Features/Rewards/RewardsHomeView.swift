@@ -48,19 +48,7 @@ struct RewardsHomeView: View {
                 Text("This will remove \(selectedRewardIDs.count) reward\(selectedRewardIDs.count == 1 ? "" : "s").")
             }
             .toolbar { toolbar }
-            .refreshable {
-                #if canImport(UIKit)
-                await MainActor.run {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                }
-                #endif
-                await session.refreshFamilyFromServer()
-                #if canImport(UIKit)
-                await MainActor.run {
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                }
-                #endif
-            }
+            .refreshable { await refreshRewards() }
         }
     }
 }
@@ -205,6 +193,20 @@ private extension RewardsHomeView {
 
     func presentAddRewardSheet(for kind: RewardKind) {
         presentedAddRewardKind = kind
+    }
+
+    func refreshRewards() async {
+        #if canImport(UIKit)
+        await MainActor.run {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        #endif
+        await session.refreshFamilyFromServer()
+        #if canImport(UIKit)
+        await MainActor.run {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
+        #endif
     }
 }
 

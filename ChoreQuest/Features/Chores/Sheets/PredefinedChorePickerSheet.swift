@@ -9,28 +9,35 @@ struct PredefinedChorePickerSheet: View {
 
     var body: some View {
         NavigationStack {
-            List(Array(templates.enumerated()), id: \.offset) { _, template in
-                Button {
-                    onSelect(template)
-                    dismiss()
-                } label: {
-                    HStack(spacing: 12) {
-                        Text(template.icon)
-                            .font(.title3)
+            List {
+                if templates.isEmpty {
+                    Text("No predefined chores are available right now.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(templates.enumerated()), id: \.offset) { _, template in
+                        Button {
+                            onSelect(template)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Text(template.icon)
+                                    .font(.title3)
 
-                        Text(template.name)
-                            .foregroundStyle(.primary)
+                                Text(template.name)
+                                    .foregroundStyle(.primary)
 
-                        Spacer()
+                                Spacer()
 
-                        if selectedTemplate == template {
-                            Image(systemName: "checkmark")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.tint)
+                                if selectedTemplate == template {
+                                    Image(systemName: "checkmark")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.tint)
+                                }
+                            }
                         }
+                        .buttonStyle(.plain)
                     }
                 }
-                .buttonStyle(.plain)
             }
             .navigationTitle("Predefined Chores")
             .navigationBarTitleDisplayMode(.inline)

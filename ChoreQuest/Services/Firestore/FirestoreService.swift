@@ -152,6 +152,10 @@ final class FirebaseFirestoreService: FirestoreService {
             data["familyId"] = FieldValue.delete()
         }
 
+        if let parentOnboarding = profile.parentOnboarding {
+            data["parentOnboarding"] = encodeParentOnboarding(parentOnboarding)
+        }
+
         if let colorHex = profile.colorHex {
             data["colorHex"] = colorHex
         }
@@ -1365,6 +1369,7 @@ final class FirebaseFirestoreService: FirestoreService {
         let displayName = data["displayName"] as? String ?? ""
         let roleRaw = data["role"] as? String
         let familyId = data["familyId"] as? String
+        let parentOnboarding = decodeParentOnboarding(data["parentOnboarding"])
         let colorHex = data["colorHex"] as? String
         let stars = data["stars"] as? Int
         let lifetimeStars = data["lifetimeStars"] as? Int
@@ -1375,10 +1380,43 @@ final class FirebaseFirestoreService: FirestoreService {
             displayName: displayName,
             role: role,
             familyId: familyId,
+            parentOnboarding: parentOnboarding,
             colorHex: colorHex,
             stars: stars,
             lifetimeStars: lifetimeStars,
             createdAt: createdAt
+        )
+    }
+
+    private func encodeParentOnboarding(_ onboarding: ParentOnboardingState) -> [String: Any] {
+        var data: [String: Any] = [
+            "version": onboarding.version,
+            "familyId": onboarding.familyId,
+            "completedStepIds": onboarding.completedStepIds,
+            "skippedStepIds": onboarding.skippedStepIds,
+            "startedAt": Timestamp(date: onboarding.startedAt)
+        ]
+        if let completedAt = onboarding.completedAt {
+            data["completedAt"] = Timestamp(date: completedAt)
+        }
+        return data
+    }
+
+    private func decodeParentOnboarding(_ rawValue: Any?) -> ParentOnboardingState? {
+        guard let data = rawValue as? [String: Any] else { return nil }
+        guard let familyId = data["familyId"] as? String, !familyId.isEmpty else { return nil }
+        let version = data["version"] as? Int ?? ParentOnboardingState.currentVersion
+        let completedStepIds = data["completedStepIds"] as? [String] ?? []
+        let skippedStepIds = data["skippedStepIds"] as? [String] ?? []
+        let startedAt = (data["startedAt"] as? Timestamp)?.dateValue() ?? Date()
+        let completedAt = (data["completedAt"] as? Timestamp)?.dateValue()
+        return ParentOnboardingState(
+            version: version,
+            familyId: familyId,
+            completedStepIds: completedStepIds,
+            skippedStepIds: skippedStepIds,
+            startedAt: startedAt,
+            completedAt: completedAt
         )
     }
 
@@ -1872,6 +1910,9 @@ final class MockFirestoreService: FirestoreService {
     func saveUserProfile(_ profile: UserProfile) async throws {
         var updated = profile
         if let existing = storedProfiles[profile.id] {
+            if updated.parentOnboarding == nil {
+                updated.parentOnboarding = existing.parentOnboarding
+            }
             if updated.colorHex == nil { updated.colorHex = existing.colorHex }
             if updated.stars == nil { updated.stars = existing.stars }
             if updated.lifetimeStars == nil { updated.lifetimeStars = existing.lifetimeStars }

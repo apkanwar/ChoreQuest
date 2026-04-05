@@ -119,29 +119,17 @@ private extension RewardsHomeView {
             .accessibilityLabel(isSelectingForDeletion ? "Cancel" : "Select")
 
             if isSelectingForDeletion {
-                Menu {
-                    Button(role: .destructive) {
-                        showDeleteConfirmation = true
-                    } label: {
-                        let selectionCount = selectedRewardIDs.count
-                        let title = selectionCount == 0 ? "Delete Selected" : "Delete Selected (\(selectionCount))"
-                        Label(title, systemImage: "trash")
-                    }
-                    .disabled(selectedRewardIDs.isEmpty)
-
-                    Divider()
-
-                    Button("Select All") {
-                        selectedRewardIDs = Set(viewModel.rewards.map(\.id))
-                    }
-
-                    Button("Deselect All") {
-                        selectedRewardIDs.removeAll()
-                    }
+                Button {
+                    showDeleteConfirmation = true
                 } label: {
-                    Label("Actions", systemImage: "ellipsis.circle")
+                    Image(systemName: "trash")
                 }
-                .accessibilityLabel("Actions")
+                .disabled(selectedRewardIDs.isEmpty)
+                .accessibilityLabel(
+                    selectedRewardIDs.isEmpty
+                    ? "Delete selected rewards"
+                    : "Delete \(selectedRewardIDs.count) selected reward\(selectedRewardIDs.count == 1 ? "" : "s")"
+                )
             }
         }
 

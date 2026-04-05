@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct AboutView: View {
+    @Environment(\.openURL) private var openURL
+
     private var appName: String {
         if let display = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, !display.isEmpty {
             return display
@@ -47,17 +49,23 @@ struct AboutView: View {
 
             Section("Credits") {
                 LabeledContent("Design & Development") {
-                    Link("RezPoint Inc.", destination: URL(string: "https://rezpoint.xyz/")!)
+                    Button("RezPoint Inc.") {
+                        openURL(URL(string: "https://rezpoint.xyz/")!)
+                    }
                 }
                 LabeledContent("Icons:") {
                     VStack(alignment: .trailing, spacing: 6) {
-                        Link("Icons8", destination: URL(string: "https://icons8.com/")!)
+                        Button("Icons8") {
+                            openURL(URL(string: "https://icons8.com/")!)
+                        }
                     }
                 }
             }
             
             Section("Documentation") {
-                Link("Privacy Policy", destination: URL(string: "https://www.rezpoint.xyz/projects/chorequest/privacy-policy")!)
+                Button("Privacy Policy") {
+                    openURL(URL(string: "https://www.rezpoint.xyz/projects/chorequest/privacy-policy")!)
+                }
             }
         }
         .navigationTitle("About")
@@ -70,4 +78,3 @@ struct AboutView: View {
     NavigationStack { AboutView() }
 }
 #endif
-

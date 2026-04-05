@@ -3,7 +3,6 @@ import SwiftUI
 struct FamilyInviteModal: View {
     let role: UserRole
     let code: String
-    let onCopy: () -> Void
     let onClose: () -> Void
 
     private var title: String {
@@ -21,6 +20,15 @@ struct FamilyInviteModal: View {
             return "Share this code with the new parent so they can join your family."
         case .kid:
             return "Share this code with your child so they can join your family."
+        }
+    }
+
+    private var shareMessage: String {
+        switch role {
+        case .parent:
+            return "Join my ChoreQuest family as a parent with this invite code: \(code)"
+        case .kid:
+            return "Join my ChoreQuest family with this invite code: \(code)"
         }
     }
 
@@ -65,11 +73,12 @@ struct FamilyInviteModal: View {
                 )
                 .textSelection(.enabled)
 
-            Button(action: onCopy) {
-                Label("Copy Code", systemImage: "doc.on.doc")
+            ShareLink(item: shareMessage, subject: Text(title)) {
+                Label("Share Invite", systemImage: "square.and.arrow.up")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .controlSize(.large)
         }
         .padding(24)
         .frame(maxWidth: 360)
@@ -96,7 +105,6 @@ struct FamilyInviteModal: View {
         FamilyInviteModal(
             role: .parent,
             code: "ABC-12345",
-            onCopy: {},
             onClose: {}
         )
     }
@@ -111,7 +119,6 @@ struct FamilyInviteModal: View {
         FamilyInviteModal(
             role: .kid,
             code: "XYZ-67890",
-            onCopy: {},
             onClose: {}
         )
     }

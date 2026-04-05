@@ -7,6 +7,7 @@ import AppKit
 
 struct KidGiftCardsView: View {
     @EnvironmentObject private var session: AppSessionViewModel
+    @Environment(\.openURL) private var openURL
 
     @State private var copiedMessage: String?
 
@@ -48,7 +49,9 @@ struct KidGiftCardsView: View {
                                 .font(.subheadline)
 
                             if let link = item.claimLink {
-                                Link("Open Claim Link", destination: link)
+                                Button("Open Claim Link") {
+                                    openURL(link)
+                                }
                             }
 
                             if let code = item.code, !code.isEmpty {

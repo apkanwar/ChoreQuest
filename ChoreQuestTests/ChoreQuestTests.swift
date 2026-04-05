@@ -575,6 +575,204 @@ struct ChoreQuestTests {
     }
 
     @Test
+    @MainActor
+    func creatingFamilyStartsAndResumesParentOnboarding() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let authUser = AuthenticatedUser(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat",
+            email: "parent@example.com"
+        )
+        try await service.saveUserProfile(
+            UserProfile(id: authUser.id, displayName: "Parent Pat")
+        )
+
+        let session = try makeParentSession(authUser: authUser, service: service)
+        await session.loadSessionForTesting(authUser)
+
+        session.createFamily(named: "Onboarding Family")
+
+        try await waitUntil("parent onboarding to start") {
+            session.profile?.familyId != nil && session.isParentOnboardingActive
+        }
+
+        let familyId = try #require(session.profile?.familyId)
+        #expect(session.currentParentOnboardingStep == .invite)
+
+        let storedProfile = try #require(await service.fetchUserProfile(uid: authUser.id))
+        #expect(storedProfile.parentOnboarding?.familyId == familyId)
+        #expect(storedProfile.parentOnboarding?.completedAt == nil)
+
+        let resumedSession = try makeParentSession(authUser: authUser, service: service)
+        await resumedSession.loadSessionForTesting(authUser)
+
+        #expect(resumedSession.isParentOnboardingActive)
+        #expect(resumedSession.currentParentOnboardingStep == .invite)
+    }
+
+    @Test
+    @MainActor
+    func joiningFamilyAsParentDoesNotStartOnboarding() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let owner = UserProfile(
+            id: "owner-\(UUID().uuidString)",
+            displayName: "Owner Parent"
+        )
+        let family = try await service.createFamily(named: "Existing Family", owner: owner)
+        let invite = try await service.createInvite(
+            familyId: family.id,
+            role: .parent,
+            maxUses: 1
+        )
+
+        let authUser = AuthenticatedUser(
+            id: "joiner-\(UUID().uuidString)",
+            displayName: "Joining Parent",
+            email: "joiner@example.com"
+        )
+        try await service.saveUserProfile(
+            UserProfile(id: authUser.id, displayName: "Joining Parent")
+        )
+
+        let session = try makeParentSession(authUser: authUser, service: service)
+        await session.loadSessionForTesting(authUser)
+
+        session.joinFamily(withCode: invite.code)
+
+        try await waitUntil("parent join flow to finish") {
+            session.profile?.familyId == family.id && session.currentFamily?.id == family.id
+        }
+
+        #expect(session.isParentOnboardingActive == false)
+        let storedProfile = try #require(await service.fetchUserProfile(uid: authUser.id))
+        #expect(storedProfile.parentOnboarding == nil)
+    }
+
+    @Test
+    @MainActor
+    func starterChoresUseFixedOnboardingDefaults() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Starter Chores", owner: parent)
+        let fixture = try await ParentSessionFixture.make(parent: parent, service: service)
+
+        let templates = [
+            PredefinedChoreTemplate(name: "Make Bed", icon: "🛏️"),
+            PredefinedChoreTemplate(name: "Laundry", icon: "🧺"),
+        ]
+        try await fixture.session.addStarterChores(from: templates)
+
+        let snapshot = try await service.fetchFamilySnapshot(familyId: family.id)
+        let expectedDueDate = Calendar.current.startOfDay(for: Date())
+
+        #expect(snapshot.chores.count == 2)
+        #expect(snapshot.chores.map(\.name) == ["Make Bed", "Laundry"])
+        #expect(snapshot.chores.map(\.icon) == ["🛏️", "🧺"])
+        #expect(snapshot.chores.allSatisfy { $0.assignees.isEmpty })
+        #expect(snapshot.chores.allSatisfy { $0.frequency == .daily })
+        #expect(snapshot.chores.allSatisfy { $0.rewardStars == 10 })
+        #expect(snapshot.chores.allSatisfy { $0.punishmentStars == 5 })
+        #expect(snapshot.chores.allSatisfy { Calendar.current.isDate($0.dueDate, inSameDayAs: expectedDueDate) })
+    }
+
+    @Test
+    @MainActor
+    func starterGiftCardRewardsUseMinimumAllowedValueAndDerivedStarCost() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let giftCardItems = [
+            GiftCardCatalogItem(
+                provider: .giftbit,
+                brandCode: "subwayca",
+                displayName: "Subway",
+                brandImageURL: nil,
+                fallbackIcon: "🥪",
+                countryCode: "CA",
+                currencyCode: "CAD",
+                minValueMinor: 500,
+                maxValueMinor: 10_000,
+                allowedValuesMinor: [500, 1_000, 2_500]
+            ),
+            GiftCardCatalogItem(
+                provider: .manual,
+                brandCode: "roblox-manual",
+                displayName: "Roblox",
+                brandImageURL: nil,
+                fallbackIcon: "🎮",
+                countryCode: "CA",
+                currencyCode: "CAD",
+                minValueMinor: 2_500,
+                maxValueMinor: 10_000,
+                allowedValuesMinor: [2_500, 4_000, 5_000]
+            ),
+        ]
+        service.configureMockGiftBit(catalogItems: giftCardItems)
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Starter Rewards", owner: parent)
+        let fixture = try await ParentSessionFixture.make(parent: parent, service: service)
+
+        try await fixture.session.addStarterGiftCardRewards(from: giftCardItems)
+
+        let snapshot = try await service.fetchFamilySnapshot(familyId: family.id)
+        #expect(snapshot.rewards.count == 2)
+        #expect(snapshot.rewards.map(\.name) == ["Subway", "Roblox"])
+        #expect(snapshot.rewards.allSatisfy { $0.details.isEmpty })
+        #expect(snapshot.rewards.map(\.icon) == ["🥪", "🎮"])
+        #expect(snapshot.rewards.map(\.cost) == [50, 250])
+        #expect(snapshot.rewards[0].giftCardConfig?.displayValueMinor == 500)
+        #expect(snapshot.rewards[1].giftCardConfig?.displayValueMinor == 2_500)
+    }
+
+    @Test
+    @MainActor
+    func parentOnboardingProgressAdvancesAndCompletesAfterFinalStep() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Onboarding Progress", owner: parent)
+
+        var storedParent = try #require(await service.fetchUserProfile(uid: parent.id))
+        storedParent.parentOnboarding = ParentOnboardingState.started(for: family.id)
+        try await service.saveUserProfile(storedParent)
+
+        let fixture = try await ParentSessionFixture.make(parent: parent, service: service)
+
+        try await fixture.session.completeParentOnboardingStep(.invite)
+        #expect(fixture.session.currentParentOnboardingStep == .chores)
+
+        try await fixture.session.skipParentOnboardingStep(.chores)
+        #expect(fixture.session.currentParentOnboardingStep == .rewards)
+
+        try await fixture.session.completeParentOnboardingStep(.rewards)
+        #expect(fixture.session.currentParentOnboardingStep == .wallet)
+
+        try await fixture.session.completeParentOnboardingStep(.wallet)
+
+        #expect(fixture.session.isParentOnboardingActive == false)
+
+        let completedProfile = try #require(await service.fetchUserProfile(uid: parent.id))
+        #expect(completedProfile.parentOnboarding?.completedAt != nil)
+    }
+
+    @Test
     func approvingRecurringChoreSubmissionOnlyAdvancesApprovedKidDueDate() async throws {
         let service = MockFirestoreService.shared
         service.resetForTesting()
@@ -1120,5 +1318,50 @@ private struct ParentSessionFixture {
             familyViewModel: familyViewModel,
             choresViewModel: choresViewModel
         )
+    }
+}
+
+@MainActor
+private func makeParentSession(
+    authUser: AuthenticatedUser,
+    service: MockFirestoreService
+) throws -> AppSessionViewModel {
+    let familyViewModel = FamilyViewModel()
+    let choresViewModel = ChoresViewModel()
+    let rewardsViewModel = RewardsViewModel()
+    let authService = PreviewAuthService(currentUser: authUser)
+    let pushDefaults = try #require(UserDefaults(suiteName: "ParentOnboardingSession.\(UUID().uuidString)"))
+    return AppSessionViewModel(
+        authService: authService,
+        firestoreService: service,
+        storageService: MockStorageService(),
+        familyViewModel: familyViewModel,
+        choresViewModel: choresViewModel,
+        rewardsViewModel: rewardsViewModel,
+        pushService: PushNotificationService(
+            authService: authService,
+            firestoreService: service,
+            userDefaults: pushDefaults
+        ),
+        shouldBootstrapOnInit: false,
+        shouldProcessOverdueChoresAutomatically: false
+    )
+}
+
+@MainActor
+private func waitUntil(
+    _ description: String,
+    timeoutNanoseconds: UInt64 = 3_000_000_000,
+    pollNanoseconds: UInt64 = 50_000_000,
+    condition: @escaping @MainActor () -> Bool
+) async throws {
+    let start = DispatchTime.now().uptimeNanoseconds
+    while !condition() {
+        let elapsed = DispatchTime.now().uptimeNanoseconds - start
+        if elapsed >= timeoutNanoseconds {
+            Issue.record("Timed out waiting for \(description).")
+            return
+        }
+        try await Task.sleep(nanoseconds: pollNanoseconds)
     }
 }

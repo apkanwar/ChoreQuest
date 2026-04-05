@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AuthenticationView: View {
     @EnvironmentObject private var session: AppSessionViewModel
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(spacing: 32) {
@@ -72,7 +73,9 @@ struct AuthenticationView: View {
                 HStack(spacing: 4) {
                     Text("By signing in, you agree to our")
                         .foregroundStyle(.secondary)
-                    Link("Privacy Policy", destination: URL(string: "https://www.rezpoint.xyz/projects/chorequest/privacy-policy")!)
+                    Button("Privacy Policy") {
+                        openURL(URL(string: "https://www.rezpoint.xyz/projects/chorequest/privacy-policy")!)
+                    }
                         .fontWeight(.semibold)
                 }
                 .font(.footnote)

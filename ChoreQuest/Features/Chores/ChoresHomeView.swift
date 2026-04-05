@@ -103,29 +103,17 @@ private extension ChoresHomeView {
             .accessibilityLabel(isSelectingForDeletion ? "Cancel" : "Select")
 
             if isSelectingForDeletion {
-                Menu {
-                    Button(role: .destructive) {
-                        showDeleteConfirmation = true
-                    } label: {
-                        let selectionCount = selectedChoreIDs.count
-                        let title = selectionCount == 0 ? "Delete Selected" : "Delete Selected (\(selectionCount))"
-                        Label(title, systemImage: "trash")
-                    }
-                    .disabled(selectedChoreIDs.isEmpty)
-
-                    Divider()
-
-                    Button("Select All") {
-                        selectedChoreIDs = Set(viewModel.chores.map(\.id))
-                    }
-
-                    Button("Deselect All") {
-                        selectedChoreIDs.removeAll()
-                    }
+                Button {
+                    showDeleteConfirmation = true
                 } label: {
-                    Label("Actions", systemImage: "ellipsis.circle")
+                    Image(systemName: "trash")
                 }
-                .accessibilityLabel("Actions")
+                .disabled(selectedChoreIDs.isEmpty)
+                .accessibilityLabel(
+                    selectedChoreIDs.isEmpty
+                    ? "Delete selected chores"
+                    : "Delete \(selectedChoreIDs.count) selected chore\(selectedChoreIDs.count == 1 ? "" : "s")"
+                )
             }
         }
 

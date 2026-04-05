@@ -6,6 +6,7 @@ struct UserProfile: Identifiable, Codable, Equatable {
         case displayName
         case role
         case familyId
+        case parentOnboarding
         case colorHex
         case stars = "stars"
         case lifetimeStars
@@ -16,6 +17,7 @@ struct UserProfile: Identifiable, Codable, Equatable {
     var displayName: String
     var role: UserRole?
     var familyId: String?
+    var parentOnboarding: ParentOnboardingState?
     var colorHex: String?
     var stars: Int?
     var lifetimeStars: Int?
@@ -26,6 +28,7 @@ struct UserProfile: Identifiable, Codable, Equatable {
         displayName: String,
         role: UserRole? = nil,
         familyId: String? = nil,
+        parentOnboarding: ParentOnboardingState? = nil,
         colorHex: String? = nil,
         stars: Int? = nil,
         lifetimeStars: Int? = nil,
@@ -35,6 +38,7 @@ struct UserProfile: Identifiable, Codable, Equatable {
         self.displayName = displayName
         self.role = role
         self.familyId = familyId
+        self.parentOnboarding = parentOnboarding
         self.colorHex = colorHex
         self.stars = stars
         self.lifetimeStars = lifetimeStars

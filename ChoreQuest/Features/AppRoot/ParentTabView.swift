@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ParentTabView: View {
+    @EnvironmentObject private var session: AppSessionViewModel
+
     var body: some View {
         TabView {
             FamilyHomeView()
@@ -22,6 +24,14 @@ struct ParentTabView: View {
                 .tabItem {
                     Label("History", systemImage: "clock")
                 }
+        }
+        .fullScreenCover(
+            isPresented: Binding(
+                get: { session.isParentOnboardingActive },
+                set: { _ in }
+            )
+        ) {
+            ParentOnboardingFlowView()
         }
     }
 }
@@ -46,4 +56,3 @@ struct ParentTabView: View {
         .environmentObject(rewardsVM)
 }
 #endif
-

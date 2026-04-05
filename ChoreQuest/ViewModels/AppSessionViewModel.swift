@@ -61,6 +61,27 @@ final class AppSessionViewModel: ObservableObject {
     @Published private(set) var predefinedChoresLoadErrorMessage: String?
     @Published private(set) var giftCardCatalogLoadErrorMessage: String?
 
+    var activeParentOnboarding: ParentOnboardingState? {
+        guard let profile, profile.role == .parent else { return nil }
+        guard let onboarding = profile.parentOnboarding else { return nil }
+        guard onboarding.version == ParentOnboardingState.currentVersion else { return nil }
+        guard onboarding.completedAt == nil else { return nil }
+        guard let familyId = profile.familyId, onboarding.familyId == familyId else { return nil }
+        return onboarding
+    }
+
+    var currentParentOnboardingStep: ParentOnboardingStep? {
+        activeParentOnboarding?.firstUnfinishedStep
+    }
+
+    var isParentOnboardingActive: Bool {
+        activeParentOnboarding != nil
+    }
+
+    func isParentOnboardingStepFinished(_ step: ParentOnboardingStep) -> Bool {
+        profile?.parentOnboarding?.isStepFinished(step) == true
+    }
+
     var shouldPresentGlobalErrorAlert: Bool {
         guard let errorMessage else { return false }
         return errorMessage != Self.signInCancelledMessage
@@ -204,9 +225,12 @@ final class AppSessionViewModel: ObservableObject {
                 updatedProfile.familyId = family.id
                 updatedProfile.role = .parent
                 try await firestoreService.saveUserProfile(updatedProfile)
-                self.profile = updatedProfile
+                applyProfile(updatedProfile)
+                try await startParentOnboardingIfNeeded(forNewFamilyId: family.id)
                 await loadFamilyData(familyId: family.id)
-                state = .parent(updatedProfile)
+                if let profile = self.profile {
+                    state = .parent(profile)
+                }
                 scheduleParentConfigPreloadIfNeeded()
                 registerPushNotificationsIfNeeded()
             } catch {
@@ -214,6 +238,103 @@ final class AppSessionViewModel: ObservableObject {
             }
             await setProcessing(false)
         }
+    }
+
+    func startParentOnboardingIfNeeded(forNewFamilyId familyId: String) async throws {
+        guard var profile else { return }
+        guard profile.role == .parent else { return }
+        if profile.parentOnboarding?.completedAt != nil {
+            return
+        }
+
+        profile.parentOnboarding = ParentOnboardingState.started(for: familyId)
+        try await persistProfile(profile)
+    }
+
+    func completeParentOnboardingStep(_ step: ParentOnboardingStep) async throws {
+        guard var onboarding = activeParentOnboarding else { return }
+        onboarding.markCompleted(step)
+        try await persistParentOnboarding(onboarding)
+        if onboarding.isFinished {
+            try await completeParentOnboarding()
+        }
+    }
+
+    func skipParentOnboardingStep(_ step: ParentOnboardingStep) async throws {
+        guard var onboarding = activeParentOnboarding else { return }
+        onboarding.markSkipped(step)
+        try await persistParentOnboarding(onboarding)
+        if onboarding.isFinished {
+            try await completeParentOnboarding()
+        }
+    }
+
+    func completeParentOnboarding() async throws {
+        guard var profile else { return }
+        guard var onboarding = profile.parentOnboarding else { return }
+        onboarding.completedAt = onboarding.completedAt ?? Date()
+        profile.parentOnboarding = onboarding
+        try await persistProfile(profile)
+    }
+
+    func addStarterChores(from templates: [PredefinedChoreTemplate]) async throws {
+        guard let profile, profile.role == .parent, let familyId = profile.familyId else {
+            throw NSError(domain: "AppSessionViewModel", code: 403, userInfo: [NSLocalizedDescriptionKey: "Only parents can add starter chores."])
+        }
+
+        let dueDate = Calendar.current.startOfDay(for: Date())
+        var seen = Set<String>()
+        let starterChores = templates.compactMap { template -> Chore? in
+            let name = template.trimmedName
+            let icon = template.trimmedIcon
+            let key = "\(name.lowercased())|\(icon)"
+            guard !name.isEmpty, !seen.contains(key) else { return nil }
+            seen.insert(key)
+            return Chore(
+                name: name,
+                assignees: [],
+                dueDate: dueDate,
+                rewardStars: 10,
+                punishmentStars: 5,
+                frequency: .daily,
+                icon: icon.isEmpty ? "🧹" : icon
+            )
+        }
+
+        guard !starterChores.isEmpty else { return }
+        let updatedChores = choresViewModel.chores + starterChores
+        try await firestoreService.saveChores(updatedChores, familyId: familyId)
+        await loadFamilyData(familyId: familyId)
+    }
+
+    func addStarterGiftCardRewards(from items: [GiftCardCatalogItem]) async throws {
+        guard let profile, profile.role == .parent, let familyId = profile.familyId else {
+            throw NSError(domain: "AppSessionViewModel", code: 403, userInfo: [NSLocalizedDescriptionKey: "Only parents can add starter rewards."])
+        }
+
+        let starterRewards = items.compactMap { item -> Reward? in
+            guard let valueMinor = defaultStarterGiftCardValueMinor(for: item) else { return nil }
+            return Reward(
+                name: item.displayName,
+                cost: starterGiftCardRewardCost(forMinor: valueMinor),
+                details: "",
+                icon: item.fallbackRewardIcon,
+                kind: .giftCard,
+                giftCardConfig: GiftCardConfig(
+                    provider: item.provider,
+                    brandCode: item.brandCode,
+                    brandImageURL: item.brandImageURL,
+                    brandName: item.displayName,
+                    displayValueMinor: valueMinor,
+                    currencyCode: item.currencyCode
+                )
+            )
+        }
+
+        guard !starterRewards.isEmpty else { return }
+        let updatedRewards = rewardsViewModel.rewards + starterRewards
+        try await firestoreService.saveRewards(updatedRewards, familyId: familyId)
+        await loadFamilyData(familyId: familyId)
     }
 
     func joinFamily(withCode code: String) {
@@ -788,6 +909,42 @@ final class AppSessionViewModel: ObservableObject {
 }
 
 private extension AppSessionViewModel {
+    func persistProfile(_ updatedProfile: UserProfile) async throws {
+        try await firestoreService.saveUserProfile(updatedProfile)
+        applyProfile(updatedProfile)
+    }
+
+    func persistParentOnboarding(_ onboarding: ParentOnboardingState) async throws {
+        guard var profile else { return }
+        profile.parentOnboarding = onboarding
+        try await persistProfile(profile)
+    }
+
+    func applyProfile(_ updatedProfile: UserProfile) {
+        self.profile = updatedProfile
+        switch state {
+        case .parent:
+            state = .parent(updatedProfile)
+        case .kid:
+            state = .kid(updatedProfile)
+        case .choosingRole:
+            state = .choosingRole(updatedProfile)
+        case .loading, .unauthenticated, .profileSetup:
+            break
+        }
+    }
+
+    func defaultStarterGiftCardValueMinor(for item: GiftCardCatalogItem) -> Int? {
+        let configuredOptions = (item.allowedValuesMinor ?? [])
+            .filter { $0 >= item.minValueMinor && $0 <= item.maxValueMinor }
+            .sorted()
+        return configuredOptions.first
+    }
+
+    func starterGiftCardRewardCost(forMinor valueMinor: Int) -> Int {
+        max(1, valueMinor / 10)
+    }
+
     func setUpSync() {
         // Kids sync
         familyViewModel.$kids

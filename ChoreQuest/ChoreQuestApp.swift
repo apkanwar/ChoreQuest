@@ -20,6 +20,7 @@ import StripePaymentSheet
 @main
 struct ChoreQuestApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @StateObject private var inAppBrowser = InAppBrowserCoordinator()
     
     init() {
         configureFirebase()
@@ -29,6 +30,18 @@ struct ChoreQuestApp: App {
         WindowGroup {
             ContentView()
                 .preferredColorScheme(.light)
+                .environment(
+                    \.openURL,
+                    OpenURLAction { url in
+                        inAppBrowser.open(url)
+                    }
+                )
+            #if canImport(UIKit) && canImport(SafariServices)
+                .sheet(item: $inAppBrowser.presentedLink) { link in
+                    InAppBrowserView(url: link.url)
+                        .ignoresSafeArea()
+                }
+            #endif
             #if os(iOS)
                 .onAppear {
                     UIDevice.current.setValue(UIInterfaceOrientation.portrait.rawValue, forKey: "orientation")

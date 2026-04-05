@@ -9,7 +9,7 @@ private let walletLogger = Logger(
     category: "WalletTopUp"
 )
 
-private enum WalletCurrencyDisplay {
+enum WalletCurrencyDisplay {
     static func string(fromMinor amountMinor: Int, currencyCode: String) -> String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .currency
@@ -351,11 +351,11 @@ private enum WalletStripeConfiguration {
     static let returnURL = "chorequest://stripe-redirect"
 }
 
-private struct WalletTopUpSheet: View {
+struct WalletTopUpSheet: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @Environment(\.dismiss) private var dismiss
 
-    @State private var amountText = "10.00"
+    @State private var amountText: String
     @State private var isPresentingCheckout = false
     @State private var isFinalizingTopUp = false
 #if canImport(StripePaymentSheet)
@@ -365,6 +365,12 @@ private struct WalletTopUpSheet: View {
 #endif
 
     private let minimumTopUpMinor = 1_000
+    private let onSuccessfulTopUp: (() -> Void)?
+
+    init(initialAmountText: String = "10.00", onSuccessfulTopUp: (() -> Void)? = nil) {
+        _amountText = State(initialValue: initialAmountText)
+        self.onSuccessfulTopUp = onSuccessfulTopUp
+    }
 
     var body: some View {
         NavigationStack {
@@ -562,6 +568,9 @@ private struct WalletTopUpSheet: View {
             let record = await session.awaitWalletTopUpCompletion(topUpId: topUpId)
             await MainActor.run {
                 isFinalizingTopUp = false
+                if record?.status == .succeeded {
+                    onSuccessfulTopUp?()
+                }
                 if record == nil || record?.status == .pending || record?.status == .succeeded {
                     dismiss()
                 }

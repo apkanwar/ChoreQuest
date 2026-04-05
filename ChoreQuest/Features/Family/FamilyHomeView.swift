@@ -20,8 +20,6 @@ struct FamilyHomeView: View {
     @State private var activeInvite: FamilyInvitePresentation?
     @State private var isCreatingInvite = false
     @State private var inviteErrorMessage: String?
-    @State private var showToast = false
-    @State private var toastMessage = ""
 
     var body: some View {
         NavigationStack {
@@ -47,13 +45,6 @@ struct FamilyHomeView: View {
                 }
             }
             .overlay(alignment: .top) {
-                if showToast {
-                    toastView
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        .padding()
-                }
-            }
-            .overlay {
                 if isCreatingInvite || activeInvite != nil {
                     inviteOverlay
                 }
@@ -170,29 +161,12 @@ private extension FamilyHomeView {
                 FamilyInviteModal(
                     role: invite.role,
                     code: invite.code,
-                    onCopy: {
-                        copyInviteCode(invite.code)
-                    },
                     onClose: {
                         activeInvite = nil
                     }
                 )
             }
         }
-    }
-
-    var toastView: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-            Text(toastMessage)
-                .font(.headline)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.thinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .shadow(radius: 4)
     }
 
     @MainActor
@@ -209,22 +183,6 @@ private extension FamilyHomeView {
         } catch {
             isCreatingInvite = false
             inviteErrorMessage = error.localizedDescription
-        }
-    }
-
-    @MainActor
-    func copyInviteCode(_ code: String) {
-        #if canImport(UIKit)
-        UIPasteboard.general.string = code
-        #endif
-        toastMessage = "Copied"
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
-            showToast = true
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            withAnimation(.easeInOut(duration: 0.25)) {
-                showToast = false
-            }
         }
     }
 

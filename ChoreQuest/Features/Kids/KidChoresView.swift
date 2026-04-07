@@ -55,7 +55,10 @@ struct KidChoresView: View {
         .onReceive(submissionsRefresh) { _ in
             Task { await refreshSubmitted() }
         }
-        .task { await refreshSubmitted() }
+        .task {
+            _ = await session.fetchBonusValues()
+            await refreshSubmitted()
+        }
         .refreshable {
             #if canImport(UIKit)
             await MainActor.run {
@@ -63,6 +66,7 @@ struct KidChoresView: View {
             }
             #endif
             await session.refreshFamilyFromServer()
+            _ = await session.fetchBonusValues(forceRefresh: true)
             await refreshSubmitted()
             #if canImport(UIKit)
             await MainActor.run {
@@ -123,12 +127,15 @@ private extension KidChoresView {
         VStack(alignment: .leading, spacing: AppSpacing.section) {
             AppSectionHeader(title: "My Chores")
             ForEach(assignedChores) { assignment in
+                let canSubmit = isSubmissionOpen(for: assignment.chore, dueDate: assignment.dueDate)
                 KidChoreRow(
                     chore: assignment.chore,
                     dueDate: assignment.dueDate,
                     isSubmitting: uploadingChoreId == assignment.chore.id,
                     isSubmitted: submittedChoreIDs.contains(assignment.chore.id),
-                    canSubmit: isSubmissionOpen(for: assignment.chore, dueDate: assignment.dueDate)
+                    canSubmit: canSubmit,
+                    bonusLabel: bonusLabel(for: assignment.chore, dueDate: assignment.dueDate, canSubmit: canSubmit),
+                    bonusAccentColor: bonusAccentColor(for: assignment.chore, dueDate: assignment.dueDate, canSubmit: canSubmit)
                 ) { item in
                     Task { await submit(chore: assignment.chore, with: item) }
                 }
@@ -152,6 +159,55 @@ private extension KidChoresView {
 
     var isErrorPresented: Binding<Bool> {
         Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
+    }
+
+    func bonusLabel(for chore: Chore, dueDate: Date, canSubmit: Bool, on date: Date = Date()) -> String? {
+        let bonusValues = session.choreBonusValues
+        guard bonusValues.isEligible(chore.frequency), bonusValues.maxBonusStars > 0 else {
+            return nil
+        }
+
+        if !canSubmit {
+            return "Early bonus up to +\(bonusValues.maxBonusStars)"
+        }
+
+        let daysEarly = bonusValues.daysEarly(dueDate: dueDate, submissionDate: date)
+        if daysEarly < 0 {
+            return "Late: no bonus"
+        }
+
+        let bonus = bonusValues.bonusStars(
+            for: chore.frequency,
+            dueDate: dueDate,
+            submissionDate: date
+        )
+        if bonus > 0 {
+            return "Early +\(bonus)"
+        }
+        return daysEarly == 0 ? "On time +0" : "Early +0"
+    }
+
+    func bonusAccentColor(for chore: Chore, dueDate: Date, canSubmit: Bool, on date: Date = Date()) -> Color {
+        let bonusValues = session.choreBonusValues
+        guard bonusValues.isEligible(chore.frequency), bonusValues.maxBonusStars > 0 else {
+            return .secondary
+        }
+
+        if !canSubmit {
+            return .blue
+        }
+
+        let daysEarly = bonusValues.daysEarly(dueDate: dueDate, submissionDate: date)
+        if daysEarly < 0 {
+            return .red
+        }
+
+        let bonus = bonusValues.bonusStars(
+            for: chore.frequency,
+            dueDate: dueDate,
+            submissionDate: date
+        )
+        return bonus > 0 ? .blue : .secondary
     }
 
     func refreshSubmitted() async {
@@ -208,6 +264,8 @@ private struct KidChoreRow: View {
     let isSubmitting: Bool
     let isSubmitted: Bool
     let canSubmit: Bool
+    let bonusLabel: String?
+    let bonusAccentColor: Color
     let onSubmit: (PhotosPickerItem) -> Void
 
     @State private var selectedItem: PhotosPickerItem?
@@ -292,6 +350,15 @@ private struct KidChoreRow: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Capsule().fill(Color.green.opacity(0.25)))
+
+            if let bonusLabel {
+                Divider().frame(height: 12)
+
+                Label(bonusLabel, systemImage: "sparkles")
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(bonusAccentColor.opacity(0.25)))
+            }
 
             Divider().frame(height: 12)
 

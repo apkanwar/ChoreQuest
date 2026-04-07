@@ -450,6 +450,94 @@ struct ChoreQuestTests {
     }
 
     @Test
+    func choreBonusCalculatorUsesConfiguredBandsAndReturnsZeroForIneligibleOrLateSubmissions() throws {
+        let bonusValues = ChoreBonusValues.default
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
+        let submissionDate = calendar.startOfDay(for: Date())
+
+        let dueInSixDays = try #require(calendar.date(byAdding: .day, value: 6, to: submissionDate))
+        let dueInFourDays = try #require(calendar.date(byAdding: .day, value: 4, to: submissionDate))
+        let dueInOneDay = try #require(calendar.date(byAdding: .day, value: 1, to: submissionDate))
+        let dueToday = submissionDate
+        let overdueDate = try #require(calendar.date(byAdding: .day, value: -1, to: submissionDate))
+
+        #expect(bonusValues.bonusStars(for: .weekly, dueDate: dueInSixDays, submissionDate: submissionDate, calendar: calendar) == 3)
+        #expect(bonusValues.bonusStars(for: .monthly, dueDate: dueInFourDays, submissionDate: submissionDate, calendar: calendar) == 2)
+        #expect(bonusValues.bonusStars(for: .weekly, dueDate: dueInOneDay, submissionDate: submissionDate, calendar: calendar) == 1)
+        #expect(bonusValues.bonusStars(for: .monthly, dueDate: dueToday, submissionDate: submissionDate, calendar: calendar) == 0)
+        #expect(bonusValues.bonusStars(for: .monthly, dueDate: overdueDate, submissionDate: submissionDate, calendar: calendar) == 0)
+        #expect(bonusValues.bonusStars(for: .daily, dueDate: dueInSixDays, submissionDate: submissionDate, calendar: calendar) == 0)
+        #expect(bonusValues.bonusStars(for: .once, dueDate: dueInSixDays, submissionDate: submissionDate, calendar: calendar) == 0)
+    }
+
+    @Test
+    @MainActor
+    func submittingEarlyRecurringChoreStoresBonusStarsAndApprovalAwardsTotal() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+        service.configureMockBonusValues(.default)
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Bonus Submission Test", owner: parent)
+        let invite = try await service.createInvite(
+            familyId: family.id,
+            role: .kid,
+            maxUses: 1
+        )
+        let kid = UserProfile(
+            id: "kid-\(UUID().uuidString)",
+            displayName: "Kid Kim"
+        )
+        _ = try await service.joinFamily(withInviteCode: invite.code, user: kid)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
+        let today = calendar.startOfDay(for: Date())
+        let dueDate = try #require(calendar.date(byAdding: .day, value: 6, to: today))
+
+        let chore = Chore(
+            name: "Garage Sweep",
+            assignees: [ChoreAssignee(userId: kid.id, dueDate: dueDate)],
+            dueDate: dueDate,
+            rewardStars: 10,
+            punishmentStars: 3,
+            frequency: .weekly,
+            icon: "🧹"
+        )
+        try await service.saveChores([chore], familyId: family.id)
+
+        let fixture = try await KidSessionFixture.make(kid: kid, service: service)
+        await fixture.session.submitChoreEvidence(chore: chore, photoData: Data([0x01, 0x02, 0x03]))
+
+        let submissions = try await service.fetchSubmissions(familyId: family.id)
+        let storedSubmission = try #require(submissions.first)
+        #expect(storedSubmission.assignmentDueDate == dueDate)
+        #expect(storedSubmission.baseRewardStars == 10)
+        #expect(storedSubmission.bonusStars == 3)
+        #expect(storedSubmission.rewardStars == 13)
+
+        try await service.updateSubmissionStatus(
+            familyId: family.id,
+            submissionId: storedSubmission.id,
+            status: .approved,
+            rejectionReason: nil,
+            giftCardFulfillment: nil
+        )
+
+        let updatedKid = try await service.fetchUserProfile(uid: kid.id)
+        #expect(updatedKid?.stars == 13)
+
+        let history = try await service.fetchHistory(familyId: family.id)
+        let historyEntry = try #require(history.first)
+        #expect(historyEntry.amount == 13)
+        #expect(historyEntry.assignmentDueDate == dueDate)
+    }
+
+    @Test
     func assigneesInitializerPreservesPerAssigneeDueDates() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
@@ -542,6 +630,14 @@ struct ChoreQuestTests {
             PredefinedChoreTemplate(name: "Sweep Floor", icon: "🧹"),
             PredefinedChoreTemplate(name: "Feed Pet", icon: "🐶"),
         ])
+        let configuredBonusValues = ChoreBonusValues(
+            eligibleFrequencies: [.weekly, .monthly],
+            items: [
+                ChoreBonusRule(minimumDaysEarly: 7, bonusStars: 5),
+                ChoreBonusRule(minimumDaysEarly: 0, bonusStars: 0),
+            ]
+        )
+        service.configureMockBonusValues(configuredBonusValues)
         service.configureMockGiftBit(catalogItems: [
             GiftCardCatalogItem(
                 provider: .giftbit,
@@ -567,11 +663,36 @@ struct ChoreQuestTests {
         await fixture.session.reloadFamilyDataForTesting(familyId: family.id)
         await fixture.session.ensureParentConfigLoaded()
         _ = await fixture.session.fetchPredefinedChores()
+        let fetchedBonusValues = await fixture.session.fetchBonusValues()
         _ = await fixture.session.fetchGiftCardCatalog()
         await fixture.session.ensureParentConfigLoaded()
 
         #expect(service.mockPredefinedChoreFetches() == 1)
+        #expect(service.mockBonusValuesFetches() == 1)
         #expect(service.mockGiftCardCatalogFetches() == 1)
+        #expect(fetchedBonusValues == configuredBonusValues)
+    }
+
+    @Test
+    @MainActor
+    func bonusValuesFetchFallsBackToDefaultWhenBackendIsUnavailableOrInvalid() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        _ = try await service.createFamily(named: "Bonus Fallback Test", owner: parent)
+        let fixture = try await ParentSessionFixture.make(parent: parent, service: service)
+
+        let unavailableValues = await fixture.session.fetchBonusValues(forceRefresh: true)
+        #expect(unavailableValues == .default)
+
+        service.configureMockBonusValuesFetchError("The bonus values config is invalid.")
+
+        let invalidValues = await fixture.session.fetchBonusValues(forceRefresh: true)
+        #expect(invalidValues == .default)
     }
 
     @Test
@@ -1318,6 +1439,41 @@ private struct ParentSessionFixture {
             familyViewModel: familyViewModel,
             choresViewModel: choresViewModel
         )
+    }
+}
+
+@MainActor
+private struct KidSessionFixture {
+    let session: AppSessionViewModel
+
+    static func make(kid: UserProfile, service: MockFirestoreService) async throws -> KidSessionFixture {
+        let familyViewModel = FamilyViewModel()
+        let choresViewModel = ChoresViewModel()
+        let rewardsViewModel = RewardsViewModel()
+        let authUser = AuthenticatedUser(
+            id: kid.id,
+            displayName: kid.displayName,
+            email: "\(kid.id)@example.com"
+        )
+        let authService = PreviewAuthService(currentUser: authUser)
+        let pushDefaults = try #require(UserDefaults(suiteName: "KidSessionFixture.\(UUID().uuidString)"))
+        let session = AppSessionViewModel(
+            authService: authService,
+            firestoreService: service,
+            storageService: MockStorageService(),
+            familyViewModel: familyViewModel,
+            choresViewModel: choresViewModel,
+            rewardsViewModel: rewardsViewModel,
+            pushService: PushNotificationService(
+                authService: authService,
+                firestoreService: service,
+                userDefaults: pushDefaults
+            ),
+            shouldBootstrapOnInit: false,
+            shouldProcessOverdueChoresAutomatically: false
+        )
+        await session.loadSessionForTesting(authUser)
+        return KidSessionFixture(session: session)
     }
 }
 

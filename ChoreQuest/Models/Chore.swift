@@ -7,6 +7,89 @@ struct ChoreAssignee: Identifiable, Hashable, Codable {
     var id: String { userId }
 }
 
+struct ChoreBonusRule: Hashable, Codable {
+    let minimumDaysEarly: Int
+    let bonusStars: Int
+
+    init(minimumDaysEarly: Int, bonusStars: Int) {
+        self.minimumDaysEarly = max(0, minimumDaysEarly)
+        self.bonusStars = max(0, bonusStars)
+    }
+}
+
+struct ChoreBonusValues: Hashable, Codable {
+    let eligibleFrequencies: [Chore.Frequency]
+    let items: [ChoreBonusRule]
+
+    init(
+        eligibleFrequencies: [Chore.Frequency],
+        items: [ChoreBonusRule]
+    ) {
+        let normalizedEligibleFrequencies = Array(
+            Set(eligibleFrequencies.filter { $0 == .weekly || $0 == .monthly })
+        )
+        .sorted { $0.displayName < $1.displayName }
+        let normalizedItems = Array(
+            Dictionary(
+                items.map { ($0.minimumDaysEarly, $0) },
+                uniquingKeysWith: { lhs, rhs in
+                    lhs.bonusStars >= rhs.bonusStars ? lhs : rhs
+                }
+            )
+            .values
+        )
+        .sorted { lhs, rhs in
+            if lhs.minimumDaysEarly == rhs.minimumDaysEarly {
+                return lhs.bonusStars > rhs.bonusStars
+            }
+            return lhs.minimumDaysEarly > rhs.minimumDaysEarly
+        }
+
+        self.eligibleFrequencies = normalizedEligibleFrequencies
+        self.items = normalizedItems
+    }
+
+    static let `default` = ChoreBonusValues(
+        eligibleFrequencies: [.weekly, .monthly],
+        items: [
+            ChoreBonusRule(minimumDaysEarly: 6, bonusStars: 3),
+            ChoreBonusRule(minimumDaysEarly: 3, bonusStars: 2),
+            ChoreBonusRule(minimumDaysEarly: 1, bonusStars: 1),
+            ChoreBonusRule(minimumDaysEarly: 0, bonusStars: 0),
+        ]
+    )
+
+    var maxBonusStars: Int {
+        items.map(\.bonusStars).max() ?? 0
+    }
+
+    func isEligible(_ frequency: Chore.Frequency) -> Bool {
+        eligibleFrequencies.contains(frequency)
+    }
+
+    func daysEarly(
+        dueDate: Date,
+        submissionDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Int {
+        let dueDay = calendar.startOfDay(for: dueDate)
+        let submissionDay = calendar.startOfDay(for: submissionDate)
+        return calendar.dateComponents([.day], from: submissionDay, to: dueDay).day ?? 0
+    }
+
+    func bonusStars(
+        for frequency: Chore.Frequency,
+        dueDate: Date,
+        submissionDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Int {
+        guard isEligible(frequency) else { return 0 }
+        let daysEarly = daysEarly(dueDate: dueDate, submissionDate: submissionDate, calendar: calendar)
+        guard daysEarly >= 0 else { return 0 }
+        return items.first(where: { daysEarly >= $0.minimumDaysEarly })?.bonusStars ?? 0
+    }
+}
+
 // MARK: - Core Model
 struct Chore: Identifiable, Hashable, Codable {
     let id: UUID

@@ -85,6 +85,11 @@ struct ParentSubmissionsReviewView: View {
                                         .font(.caption)
                                         .foregroundStyle(delta >= 0 ? Color.green : Color.red)
                                 }
+                                if let breakdown = sub.choreRewardBreakdownText {
+                                    Text(breakdown)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
 
                                 if let reviewer = reviewerName(for: sub.reviewerUid), let reviewedAt = sub.reviewedAt {
                                     Text("Reviewed by \(reviewer) • \(Self.dateFormatter.string(from: reviewedAt))")

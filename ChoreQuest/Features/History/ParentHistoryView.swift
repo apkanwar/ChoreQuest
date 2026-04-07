@@ -580,6 +580,11 @@ private struct SubmissionRowView: View {
                                 .background(Capsule().fill((delta >= 0 ? Color.green : Color.red).opacity(0.25)))
                         }
                     }
+                    if let breakdown = sub.choreRewardBreakdownText {
+                        Text(breakdown)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                     if let reviewer = reviewerName, let reviewedAt = sub.reviewedAt {
                         Text("Reviewed by \(reviewer) • \(Self.dateFormatter.string(from: reviewedAt))")
                             .font(.caption2)

@@ -36,6 +36,10 @@ struct Submission: Identifiable, Hashable, Codable {
     var rewardKind: RewardKind?
     var giftCardConfig: GiftCardConfig?
 
+    /// Base stars configured on the chore, before any early-completion bonus is applied.
+    var baseRewardStars: Int?
+    /// Early-completion bonus stars configured from appConfig/bonusValues.
+    var bonusStars: Int?
     /// Positive stars awarded when a chore submission is approved.
     var rewardStars: Int?
     /// Positive stars that will be deducted when a reward redemption is approved.
@@ -63,6 +67,8 @@ struct Submission: Identifiable, Hashable, Codable {
         rewardName: String? = nil,
         rewardKind: RewardKind? = nil,
         giftCardConfig: GiftCardConfig? = nil,
+        baseRewardStars: Int? = nil,
+        bonusStars: Int? = nil,
         rewardStars: Int? = nil,
         rewardCost: Int? = nil,
         storagePath: String? = nil,
@@ -83,6 +89,8 @@ struct Submission: Identifiable, Hashable, Codable {
         self.rewardName = rewardName
         self.rewardKind = rewardKind
         self.giftCardConfig = giftCardConfig
+        self.baseRewardStars = baseRewardStars
+        self.bonusStars = bonusStars
         self.rewardStars = rewardStars
         self.rewardCost = rewardCost
         self.storagePath = storagePath
@@ -117,6 +125,17 @@ extension Submission {
         return nil
     }
 
+    var choreRewardBreakdownText: String? {
+        guard type == .chore else { return nil }
+        if let baseRewardStars {
+            return "\(baseRewardStars) base + \(bonusStars ?? 0) early bonus"
+        }
+        if let bonusStars, bonusStars > 0 {
+            return "Includes +\(bonusStars) early bonus"
+        }
+        return nil
+    }
+
     var statusBadgeColorName: String {
         switch status {
         case .pending: return "yellow"
@@ -133,6 +152,8 @@ extension Submission {
         kidUid: "kid-123",
         choreId: UUID(),
         choreName: "Make Bed",
+        baseRewardStars: 10,
+        bonusStars: 0,
         rewardStars: 10,
         storagePath: "families/demo/submissions/demo/chore.jpg",
         photoURL: "https://example.com/photo.jpg"

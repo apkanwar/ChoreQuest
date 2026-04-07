@@ -22,6 +22,7 @@ protocol FirestoreService {
     func fetchFamilyWalletSnapshot(familyId: String) async throws -> FamilyWalletSnapshot
     func fetchWalletTopUpRecord(familyId: String, topUpId: String) async throws -> WalletTopUpRecord?
     func fetchPredefinedChores() async throws -> [PredefinedChoreTemplate]
+    func fetchBonusValues() async throws -> ChoreBonusValues
     func fetchGiftCardCatalog(currencyCode: String) async throws -> [GiftCardCatalogItem]
     func fetchGiftCardVaultItems(familyId: String, userId: String, role: UserRole) async throws -> [GiftCardVaultItem]
     func fetchUserRoleInFamily(familyId: String, userId: String) async throws -> UserRole?
@@ -492,6 +493,19 @@ final class FirebaseFirestoreService: FirestoreService {
         }
 
         return rawItems.compactMap(decodePredefinedChoreTemplate)
+    }
+
+    func fetchBonusValues() async throws -> ChoreBonusValues {
+        let snapshot = try await db.collection(Collection.appConfig).document("bonusValues").getDocument()
+        guard snapshot.exists else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "The bonus values config is unavailable."]
+            )
+        }
+
+        return try decodeChoreBonusValues(snapshot.data() ?? [:])
     }
 
     func fetchGiftCardCatalog(currencyCode: String) async throws -> [GiftCardCatalogItem] {
@@ -1056,6 +1070,12 @@ final class FirebaseFirestoreService: FirestoreService {
         if let giftCardConfig = submission.giftCardConfig {
             data["giftCardConfig"] = encodeGiftCardConfig(giftCardConfig)
         }
+        if let baseRewardStars = submission.baseRewardStars {
+            data["baseRewardStars"] = baseRewardStars
+        }
+        if let bonusStars = submission.bonusStars {
+            data["bonusStars"] = bonusStars
+        }
         if let rewardStars = submission.rewardStars {
             data["rewardStars"] = rewardStars
         }
@@ -1258,6 +1278,8 @@ final class FirebaseFirestoreService: FirestoreService {
                 rewardName: data["rewardName"] as? String,
                 rewardKind: (data["rewardKind"] as? String).flatMap(RewardKind.init(rawValue:)),
                 giftCardConfig: decodeGiftCardConfig(data["giftCardConfig"]),
+                baseRewardStars: data["baseRewardStars"] as? Int,
+                bonusStars: data["bonusStars"] as? Int,
                 rewardStars: data["rewardStars"] as? Int,
                 rewardCost: data["rewardCost"] as? Int,
                 storagePath: data["storagePath"] as? String,
@@ -1623,6 +1645,72 @@ final class FirebaseFirestoreService: FirestoreService {
         return PredefinedChoreTemplate(name: name, icon: String(icon.prefix(1)))
     }
 
+    private func decodeChoreBonusValues(_ data: [String: Any]) throws -> ChoreBonusValues {
+        guard let rawEligibleFrequencies = data["eligibleFrequencies"] as? [Any],
+              let rawItems = data["items"] as? [[String: Any]] else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "The bonus values config is invalid."]
+            )
+        }
+
+        let eligibleFrequencies = rawEligibleFrequencies.compactMap(decodeChoreFrequency)
+        let items = rawItems.compactMap(decodeChoreBonusRule)
+        let bonusValues = ChoreBonusValues(
+            eligibleFrequencies: eligibleFrequencies,
+            items: items
+        )
+
+        guard !bonusValues.eligibleFrequencies.isEmpty, !bonusValues.items.isEmpty else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "The bonus values config is invalid."]
+            )
+        }
+
+        return bonusValues
+    }
+
+    private func decodeChoreBonusRule(_ data: [String: Any]) -> ChoreBonusRule? {
+        guard let minimumDaysEarly = decodeInteger(data["minimumDaysEarly"]),
+              let bonusStars = decodeInteger(data["bonusStars"]) else {
+            return nil
+        }
+
+        return ChoreBonusRule(
+            minimumDaysEarly: minimumDaysEarly,
+            bonusStars: bonusStars
+        )
+    }
+
+    private func decodeChoreFrequency(_ rawValue: Any?) -> Chore.Frequency? {
+        guard let value = rawValue as? String else { return nil }
+        switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "daily":
+            return .daily
+        case "weekly":
+            return .weekly
+        case "monthly":
+            return .monthly
+        case "once":
+            return .once
+        default:
+            return nil
+        }
+    }
+
+    private func decodeInteger(_ rawValue: Any?) -> Int? {
+        if let value = rawValue as? Int {
+            return value
+        }
+        if let value = rawValue as? NSNumber {
+            return value.intValue
+        }
+        return nil
+    }
+
     private func decodeIntegerArray(_ rawValue: Any?) -> [Int] {
         guard let rawValues = rawValue as? [Any] else { return [] }
         return Array(
@@ -1821,9 +1909,12 @@ final class MockFirestoreService: FirestoreService {
     private var storedBillingCustomerIdByParent: [String: String] = [:]
     private var storedGiftCardVaultByFamily: [String: [GiftCardVaultItem]] = [:]
     private var storedPredefinedChoreTemplates: [PredefinedChoreTemplate] = []
+    private var storedBonusValues: ChoreBonusValues?
     private var storedGiftCardCatalogItems: [GiftCardCatalogItem] = []
     private var mockPredefinedChoreFetchCount = 0
+    private var mockBonusValuesFetchCount = 0
     private var mockGiftCardCatalogFetchCount = 0
+    private var mockBonusValuesFetchErrorMessage: String?
     private var mockGiftBitAvailableFundsMinorByCurrency: [String: Int] = [GiftCardCatalog.defaultCurrencyCode: 0]
     private var mockGiftBitPendingFundsMinorByCurrency: [String: Int] = [GiftCardCatalog.defaultCurrencyCode: 0]
     private var mockGiftBitFundingShouldFail = false
@@ -1846,9 +1937,12 @@ final class MockFirestoreService: FirestoreService {
         storedBillingCustomerIdByParent.removeAll()
         storedGiftCardVaultByFamily.removeAll()
         storedPredefinedChoreTemplates = []
+        storedBonusValues = nil
         storedGiftCardCatalogItems = []
         mockPredefinedChoreFetchCount = 0
+        mockBonusValuesFetchCount = 0
         mockGiftCardCatalogFetchCount = 0
+        mockBonusValuesFetchErrorMessage = nil
         mockGiftBitAvailableFundsMinorByCurrency = [GiftCardCatalog.defaultCurrencyCode: 0]
         mockGiftBitPendingFundsMinorByCurrency = [GiftCardCatalog.defaultCurrencyCode: 0]
         mockGiftBitFundingShouldFail = false
@@ -1887,8 +1981,21 @@ final class MockFirestoreService: FirestoreService {
         storedPredefinedChoreTemplates = templates
     }
 
+    func configureMockBonusValues(_ bonusValues: ChoreBonusValues?) {
+        storedBonusValues = bonusValues
+        mockBonusValuesFetchErrorMessage = nil
+    }
+
+    func configureMockBonusValuesFetchError(_ message: String?) {
+        mockBonusValuesFetchErrorMessage = message
+    }
+
     func mockPredefinedChoreFetches() -> Int {
         mockPredefinedChoreFetchCount
+    }
+
+    func mockBonusValuesFetches() -> Int {
+        mockBonusValuesFetchCount
     }
 
     func mockGiftCardCatalogFetches() -> Int {
@@ -2147,6 +2254,25 @@ final class MockFirestoreService: FirestoreService {
     func fetchPredefinedChores() async throws -> [PredefinedChoreTemplate] {
         mockPredefinedChoreFetchCount += 1
         return storedPredefinedChoreTemplates
+    }
+
+    func fetchBonusValues() async throws -> ChoreBonusValues {
+        mockBonusValuesFetchCount += 1
+        if let mockBonusValuesFetchErrorMessage {
+            throw NSError(
+                domain: "MockFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: mockBonusValuesFetchErrorMessage]
+            )
+        }
+        guard let storedBonusValues else {
+            throw NSError(
+                domain: "MockFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "The bonus values config is unavailable."]
+            )
+        }
+        return storedBonusValues
     }
 
     func fetchGiftCardCatalog(currencyCode: String) async throws -> [GiftCardCatalogItem] {

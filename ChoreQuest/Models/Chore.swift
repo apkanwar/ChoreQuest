@@ -49,6 +49,11 @@ struct ChoreBonusValues: Hashable, Codable {
         self.items = normalizedItems
     }
 
+    static let empty = ChoreBonusValues(
+        eligibleFrequencies: [],
+        items: []
+    )
+
     static let `default` = ChoreBonusValues(
         eligibleFrequencies: [.weekly, .monthly],
         items: [

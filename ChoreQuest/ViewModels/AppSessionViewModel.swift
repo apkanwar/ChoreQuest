@@ -34,7 +34,7 @@ final class AppSessionViewModel: ObservableObject {
     @Published private(set) var familyWallet: FamilyWallet = .empty
     @Published private(set) var walletLedger: [WalletLedgerEntry] = []
     @Published private(set) var giftCardVaultItems: [GiftCardVaultItem] = []
-    @Published private(set) var choreBonusValues: ChoreBonusValues = .default
+    @Published private(set) var choreBonusValues: ChoreBonusValues = .empty
     @Published var errorMessage: String?
     @Published var infoMessage: String?
 
@@ -60,7 +60,7 @@ final class AppSessionViewModel: ObservableObject {
     private var didResolveGiftCardCatalogCurrencies = Set<String>()
     private var didScheduleParentConfigPreload = false
     private var predefinedChoresFetchTask: Task<[PredefinedChoreTemplate], Never>?
-    private var bonusValuesFetchTask: Task<ChoreBonusValues, Never>?
+    private var bonusValuesFetchTask: Task<ChoreBonusValues, Error>?
     private var giftCardCatalogFetchTasksByCurrency: [String: Task<[GiftCardCatalogItem], Never>] = [:]
     @Published private(set) var predefinedChoresLoadErrorMessage: String?
     @Published private(set) var giftCardCatalogLoadErrorMessage: String?
@@ -516,12 +516,8 @@ final class AppSessionViewModel: ObservableObject {
         await setProcessing(true)
         do {
             let submittedAt = Date()
-            let submissionId = UUID()
-            let fileName = "evidence-\(submissionId.uuidString).jpg"
-            let storagePath = "families/\(familyId)/submissions/\(submissionId.uuidString)/\(fileName)"
-            let downloadURL = try await storageService.upload(data: photoData, to: storagePath, contentType: "image/jpeg")
             let assignmentDueDate = chore.dueDate(for: profile.id)
-            let bonusValues = await fetchBonusValues()
+            let bonusValues = try await fetchBonusValues()
             let baseRewardStars = chore.rewardStars
             let bonusStars = assignmentDueDate.map {
                 bonusValues.bonusStars(
@@ -530,6 +526,10 @@ final class AppSessionViewModel: ObservableObject {
                     submissionDate: submittedAt
                 )
             } ?? 0
+            let submissionId = UUID()
+            let fileName = "evidence-\(submissionId.uuidString).jpg"
+            let storagePath = "families/\(familyId)/submissions/\(submissionId.uuidString)/\(fileName)"
+            let downloadURL = try await storageService.upload(data: photoData, to: storagePath, contentType: "image/jpeg")
 
             let submission = Submission(
                 id: submissionId,
@@ -723,35 +723,44 @@ final class AppSessionViewModel: ObservableObject {
         return await task.value
     }
 
-    func fetchBonusValues(forceRefresh: Bool = false) async -> ChoreBonusValues {
-        if !forceRefresh, didResolveBonusValuesForSession {
-            return cachedBonusValues ?? choreBonusValues
+    func preloadBonusValues(forceRefresh: Bool = false) async {
+        do {
+            _ = try await fetchBonusValues(forceRefresh: forceRefresh)
+        } catch {
+            handle(error)
+        }
+    }
+
+    func fetchBonusValues(forceRefresh: Bool = false) async throws -> ChoreBonusValues {
+        if !forceRefresh, didResolveBonusValuesForSession, let cachedBonusValues {
+            return cachedBonusValues
         }
         if !forceRefresh, let task = bonusValuesFetchTask {
-            return await task.value
+            return try await task.value
         }
 
-        let task: Task<ChoreBonusValues, Never> = Task { @MainActor [weak self] in
-            guard let self else { return .default }
+        let task: Task<ChoreBonusValues, Error> = Task { @MainActor [weak self] in
+            guard let self else { throw CancellationError() }
             defer { self.bonusValuesFetchTask = nil }
-            do {
-                let fetchedValues = try await self.firestoreService.fetchBonusValues()
-                if Task.isCancelled { return .default }
-                self.cachedBonusValues = fetchedValues
-                self.choreBonusValues = fetchedValues
-                self.didResolveBonusValuesForSession = true
-                return fetchedValues
-            } catch {
-                if Task.isCancelled { return .default }
-                let fallbackValues = self.cachedBonusValues ?? .default
-                self.cachedBonusValues = fallbackValues
-                self.choreBonusValues = fallbackValues
-                self.didResolveBonusValuesForSession = true
-                return fallbackValues
-            }
+            let fetchedValues = try await self.firestoreService.fetchBonusValues()
+            if Task.isCancelled { throw CancellationError() }
+            self.cachedBonusValues = fetchedValues
+            self.choreBonusValues = fetchedValues
+            self.didResolveBonusValuesForSession = true
+            return fetchedValues
         }
         bonusValuesFetchTask = task
-        return await task.value
+        do {
+            return try await task.value
+        } catch {
+            if let cachedBonusValues {
+                choreBonusValues = cachedBonusValues
+                return cachedBonusValues
+            }
+            didResolveBonusValuesForSession = false
+            choreBonusValues = .empty
+            throw error
+        }
     }
 
     func fetchGiftCardCatalog(forceRefresh: Bool = false) async -> [GiftCardCatalogItem] {
@@ -794,9 +803,9 @@ final class AppSessionViewModel: ObservableObject {
     func ensureParentConfigLoaded() async {
         guard profile?.role == .parent, profile?.familyId != nil else { return }
         async let predefinedChores: [PredefinedChoreTemplate] = fetchPredefinedChores()
-        async let bonusValues: ChoreBonusValues = fetchBonusValues()
         async let giftCardCatalog: [GiftCardCatalogItem] = fetchGiftCardCatalog()
-        _ = await (predefinedChores, bonusValues, giftCardCatalog)
+        _ = await (predefinedChores, giftCardCatalog)
+        await preloadBonusValues()
     }
 
     func approveSubmission(_ sub: Submission, giftCardFulfillment: GiftCardFulfillment? = nil) async -> Bool {
@@ -1264,7 +1273,7 @@ private extension AppSessionViewModel {
         didScheduleParentConfigPreload = false
         predefinedChoresLoadErrorMessage = nil
         giftCardCatalogLoadErrorMessage = nil
-        choreBonusValues = .default
+        choreBonusValues = .empty
         predefinedChoresFetchTask?.cancel()
         predefinedChoresFetchTask = nil
         bonusValuesFetchTask?.cancel()

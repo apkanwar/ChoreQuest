@@ -56,7 +56,7 @@ struct KidChoresView: View {
             Task { await refreshSubmitted() }
         }
         .task {
-            _ = await session.fetchBonusValues()
+            await session.preloadBonusValues()
             await refreshSubmitted()
         }
         .refreshable {
@@ -66,7 +66,7 @@ struct KidChoresView: View {
             }
             #endif
             await session.refreshFamilyFromServer()
-            _ = await session.fetchBonusValues(forceRefresh: true)
+            await session.preloadBonusValues(forceRefresh: true)
             await refreshSubmitted()
             #if canImport(UIKit)
             await MainActor.run {
@@ -134,8 +134,7 @@ private extension KidChoresView {
                     isSubmitting: uploadingChoreId == assignment.chore.id,
                     isSubmitted: submittedChoreIDs.contains(assignment.chore.id),
                     canSubmit: canSubmit,
-                    bonusLabel: bonusLabel(for: assignment.chore, dueDate: assignment.dueDate, canSubmit: canSubmit),
-                    bonusAccentColor: bonusAccentColor(for: assignment.chore, dueDate: assignment.dueDate, canSubmit: canSubmit)
+                    bonusLabel: bonusLabel(for: assignment.chore, dueDate: assignment.dueDate, canSubmit: canSubmit)
                 ) { item in
                     Task { await submit(chore: assignment.chore, with: item) }
                 }
@@ -167,47 +166,14 @@ private extension KidChoresView {
             return nil
         }
 
-        if !canSubmit {
-            return "Early bonus up to +\(bonusValues.maxBonusStars)"
-        }
-
-        let daysEarly = bonusValues.daysEarly(dueDate: dueDate, submissionDate: date)
-        if daysEarly < 0 {
-            return "Late: no bonus"
-        }
+        guard canSubmit else { return nil }
 
         let bonus = bonusValues.bonusStars(
             for: chore.frequency,
             dueDate: dueDate,
             submissionDate: date
         )
-        if bonus > 0 {
-            return "Early +\(bonus)"
-        }
-        return daysEarly == 0 ? "On time +0" : "Early +0"
-    }
-
-    func bonusAccentColor(for chore: Chore, dueDate: Date, canSubmit: Bool, on date: Date = Date()) -> Color {
-        let bonusValues = session.choreBonusValues
-        guard bonusValues.isEligible(chore.frequency), bonusValues.maxBonusStars > 0 else {
-            return .secondary
-        }
-
-        if !canSubmit {
-            return .blue
-        }
-
-        let daysEarly = bonusValues.daysEarly(dueDate: dueDate, submissionDate: date)
-        if daysEarly < 0 {
-            return .red
-        }
-
-        let bonus = bonusValues.bonusStars(
-            for: chore.frequency,
-            dueDate: dueDate,
-            submissionDate: date
-        )
-        return bonus > 0 ? .blue : .secondary
+        return bonus > 0 ? "+\(bonus)" : nil
     }
 
     func refreshSubmitted() async {
@@ -265,7 +231,6 @@ private struct KidChoreRow: View {
     let isSubmitted: Bool
     let canSubmit: Bool
     let bonusLabel: String?
-    let bonusAccentColor: Color
     let onSubmit: (PhotosPickerItem) -> Void
 
     @State private var selectedItem: PhotosPickerItem?
@@ -357,7 +322,7 @@ private struct KidChoreRow: View {
                 Label(bonusLabel, systemImage: "sparkles")
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(bonusAccentColor.opacity(0.25)))
+                    .background(Capsule().fill(Color.yellow.opacity(0.25)))
             }
 
             Divider().frame(height: 12)

@@ -663,7 +663,7 @@ struct ChoreQuestTests {
         await fixture.session.reloadFamilyDataForTesting(familyId: family.id)
         await fixture.session.ensureParentConfigLoaded()
         _ = await fixture.session.fetchPredefinedChores()
-        let fetchedBonusValues = await fixture.session.fetchBonusValues()
+        let fetchedBonusValues = try await fixture.session.fetchBonusValues()
         _ = await fixture.session.fetchGiftCardCatalog()
         await fixture.session.ensureParentConfigLoaded()
 
@@ -675,7 +675,7 @@ struct ChoreQuestTests {
 
     @Test
     @MainActor
-    func bonusValuesFetchFallsBackToDefaultWhenBackendIsUnavailableOrInvalid() async throws {
+    func bonusValuesFetchThrowsWhenBackendIsUnavailableOrInvalid() async throws {
         let service = MockFirestoreService.shared
         service.resetForTesting()
 
@@ -686,13 +686,23 @@ struct ChoreQuestTests {
         _ = try await service.createFamily(named: "Bonus Fallback Test", owner: parent)
         let fixture = try await ParentSessionFixture.make(parent: parent, service: service)
 
-        let unavailableValues = await fixture.session.fetchBonusValues(forceRefresh: true)
-        #expect(unavailableValues == .default)
+        do {
+            _ = try await fixture.session.fetchBonusValues(forceRefresh: true)
+            Issue.record("Expected unavailable bonus values config to throw.")
+        } catch {
+            #expect((error as NSError).localizedDescription == "The bonus values config is unavailable.")
+        }
+        #expect(fixture.session.choreBonusValues == .empty)
 
         service.configureMockBonusValuesFetchError("The bonus values config is invalid.")
 
-        let invalidValues = await fixture.session.fetchBonusValues(forceRefresh: true)
-        #expect(invalidValues == .default)
+        do {
+            _ = try await fixture.session.fetchBonusValues(forceRefresh: true)
+            Issue.record("Expected invalid bonus values config to throw.")
+        } catch {
+            #expect((error as NSError).localizedDescription == "The bonus values config is invalid.")
+        }
+        #expect(fixture.session.choreBonusValues == .empty)
     }
 
     @Test

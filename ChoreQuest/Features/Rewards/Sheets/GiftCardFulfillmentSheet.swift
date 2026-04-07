@@ -22,7 +22,10 @@ struct GiftCardFulfillmentSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button(action: dismiss.callAsFunction) {
+                        ToolbarDismissXmark()
+                    }
+                    .accessibilityLabel("Cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isSubmitting ? "Submitting..." : "Approve") {

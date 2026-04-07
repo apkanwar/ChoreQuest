@@ -33,10 +33,16 @@ struct EditParentColorSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button(action: dismiss.callAsFunction) {
+                        ToolbarDismissXmark()
+                    }
+                    .accessibilityLabel("Cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { Task { await save() } }
+                    Button { Task { await save() } } label: {
+                        ToolbarConfirmationCheckmark()
+                    }
+                    .accessibilityLabel("Save")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -58,4 +64,3 @@ struct EditParentColorSheet: View {
         .environmentObject(session)
 }
 #endif
-

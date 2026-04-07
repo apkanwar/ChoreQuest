@@ -12,6 +12,7 @@ private let firestoreWalletLogger = Logger(
 protocol FirestoreService {
     func fetchUserProfile(uid: String) async throws -> UserProfile?
     func saveUserProfile(_ profile: UserProfile) async throws
+    func submitFeedback(message: String, userId: String) async throws
     func addAPNSToken(_ token: String, forUserId userId: String) async throws
     func removeAPNSToken(_ token: String, forUserId userId: String) async throws
     func sendChoreAssignmentNotifications(familyId: String, choreId: UUID, addedKidIds: [String]) async throws
@@ -88,6 +89,7 @@ final class FirebaseFirestoreService: FirestoreService {
     private enum Collection {
         static let appConfig = "appConfig"
         static let users = "users"
+        static let feedback = "feedback"
         static let families = "families"
         static let chores = "chores"
         static let rewards = "rewards"
@@ -177,6 +179,15 @@ final class FirebaseFirestoreService: FirestoreService {
 
         let userDocId = currentUid(fallback: profile.id)
         try await db.collection(Collection.users).document(userDocId).setData(data, merge: true)
+    }
+
+    func submitFeedback(message: String, userId: String) async throws {
+        let feedbackRef = db.collection(Collection.feedback).document()
+        try await feedbackRef.setData([
+            "userId": userId,
+            "message": message,
+            "createdAt": FieldValue.serverTimestamp()
+        ])
     }
 
     func addAPNSToken(_ token: String, forUserId userId: String) async throws {
@@ -1893,11 +1904,19 @@ final class FirebaseFirestoreService: FirestoreService {
 
 // Make MockFirestoreService always available so previews/tests can use it even when FirebaseFirestore is present.
 final class MockFirestoreService: FirestoreService {
+    struct FeedbackSubmission: Equatable {
+        let id: String
+        let userId: String
+        let message: String
+        let createdAt: Date
+    }
+
     static let shared = MockFirestoreService()
 
     private init() {}
 
     private var storedProfiles: [String: UserProfile] = [:]
+    private var storedFeedbackSubmissions: [FeedbackSubmission] = []
     private var storedFamilies: [String: Family] = [:]
     private var storedFamilyData: [String: FamilyDataSnapshot] = [:]
     private var storedInvitesByCode: [String: FamilyInvite] = [:]
@@ -1926,6 +1945,7 @@ final class MockFirestoreService: FirestoreService {
 
     func resetForTesting() {
         storedProfiles.removeAll()
+        storedFeedbackSubmissions.removeAll()
         storedFamilies.removeAll()
         storedFamilyData.removeAll()
         storedInvitesByCode.removeAll()
@@ -2028,6 +2048,21 @@ final class MockFirestoreService: FirestoreService {
             updated.lifetimeStars = nil
         }
         storedProfiles[profile.id] = updated
+    }
+
+    func submitFeedback(message: String, userId: String) async throws {
+        storedFeedbackSubmissions.append(
+            FeedbackSubmission(
+                id: UUID().uuidString,
+                userId: userId,
+                message: message,
+                createdAt: Date()
+            )
+        )
+    }
+
+    func mockFeedbackSubmissions() -> [FeedbackSubmission] {
+        storedFeedbackSubmissions
     }
 
     func addAPNSToken(_ token: String, forUserId userId: String) async throws {

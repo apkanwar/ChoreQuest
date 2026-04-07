@@ -11,7 +11,9 @@ struct KidChoresView: View {
 
     @State private var uploadingChoreId: UUID?
     @State private var errorMessage: String?
+    @State private var isPresentingFeedback = false
     @State private var isPresentingSettings = false
+    @State private var showsFeedbackConfirmation = false
     @State private var submittedChoreIDs: Set<UUID> = []
     @State private var isRefreshingSubmissions = false
 
@@ -20,6 +22,14 @@ struct KidChoresView: View {
     var body: some View {
         AppScreen {
             choresContent
+        }
+        .overlay(alignment: .top) {
+            if showsFeedbackConfirmation {
+                feedbackConfirmationToast
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .padding()
+                    .zIndex(1)
+            }
         }
         .alert("Error", isPresented: isErrorPresented) {
             Button("OK", role: .cancel) {}
@@ -42,11 +52,22 @@ struct KidChoresView: View {
                     .accessibilityLabel("Stars \(currentKidStars)")
                 }
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { isPresentingFeedback = true } label: {
+                    Image(systemName: "bubble.left")
+                }
+                .accessibilityLabel("Send Feedback")
+
                 Button { isPresentingSettings = true } label: {
                     Image(systemName: "gearshape")
                 }
                 .accessibilityLabel("Settings")
             }
+        }
+        .sheet(isPresented: $isPresentingFeedback) {
+            FeedbackSheet {
+                presentFeedbackConfirmation()
+            }
+            .environmentObject(session)
         }
         .sheet(isPresented: $isPresentingSettings) {
             SettingsView()
@@ -159,6 +180,20 @@ private extension KidChoresView {
         Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
     }
 
+    var feedbackConfirmationToast: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+            Text("Feedback sent")
+                .font(.headline)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.thinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(radius: 4)
+    }
+
     func bonusLabel(for chore: Chore, dueDate: Date, canSubmit: Bool, on date: Date = Date()) -> String? {
         let bonusValues = session.choreBonusValues
         guard bonusValues.isEligible(chore.frequency), bonusValues.maxBonusStars > 0 else {
@@ -208,6 +243,17 @@ private extension KidChoresView {
         await refreshSubmitted()
         await MainActor.run {
             self.uploadingChoreId = nil
+        }
+    }
+
+    func presentFeedbackConfirmation() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+            showsFeedbackConfirmation = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                showsFeedbackConfirmation = false
+            }
         }
     }
 }

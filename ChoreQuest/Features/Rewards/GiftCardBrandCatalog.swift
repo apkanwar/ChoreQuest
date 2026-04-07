@@ -353,9 +353,12 @@ struct GiftCardBrandSelector: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") {
+                        Button {
                             isPresented = false
+                        } label: {
+                            ToolbarDismissXmark()
                         }
+                        .accessibilityLabel("Done")
                     }
                 }
             }

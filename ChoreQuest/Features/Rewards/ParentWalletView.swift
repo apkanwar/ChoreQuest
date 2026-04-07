@@ -85,7 +85,10 @@ struct ParentWalletView: View {
             .toolbar {
                 if showsDismissButton {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Close") { dismiss() }
+                        Button(action: dismiss.callAsFunction) {
+                            ToolbarDismissXmark()
+                        }
+                        .accessibilityLabel("Close")
                     }
                 }
             }
@@ -387,8 +390,11 @@ struct WalletTopUpSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .disabled(isPresentingCheckout || isFinalizingTopUp)
+                    Button(action: dismiss.callAsFunction) {
+                        ToolbarDismissXmark()
+                    }
+                    .accessibilityLabel("Cancel")
+                    .disabled(isPresentingCheckout || isFinalizingTopUp)
                 }
             }
             .safeAreaInset(edge: .bottom) {

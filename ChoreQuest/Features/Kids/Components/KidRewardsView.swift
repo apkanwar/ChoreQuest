@@ -183,7 +183,12 @@ private extension KidRewardsView {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { selectedReward = nil }
+                    Button {
+                        selectedReward = nil
+                    } label: {
+                        ToolbarDismissXmark()
+                    }
+                    .accessibilityLabel("Close")
                 }
             }
         }

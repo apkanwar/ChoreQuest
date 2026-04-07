@@ -1318,6 +1318,94 @@ struct ChoreQuestTests {
         #expect(!sessionB.customerId.isEmpty)
         #expect(sessionA.customerId != sessionB.customerId)
     }
+
+    @Test
+    func mockFeedbackSubmissionsStoreUserMessageAndTimestamp() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let before = Date()
+        try await service.submitFeedback(
+            message: "Great app, but the feedback button needed to exist.",
+            userId: "user-feedback"
+        )
+
+        let submissions = service.mockFeedbackSubmissions()
+        let submission = try #require(submissions.first)
+        #expect(submissions.count == 1)
+        #expect(submission.userId == "user-feedback")
+        #expect(submission.message == "Great app, but the feedback button needed to exist.")
+        #expect(submission.createdAt >= before)
+    }
+
+    @Test
+    @MainActor
+    func submittingFeedbackTrimsAndStoresForCurrentProfile() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        _ = try await service.createFamily(named: "Feedback Family", owner: parent)
+
+        let fixture = try await ParentSessionFixture.make(parent: parent, service: service)
+        try await fixture.session.submitFeedback(message: "  Loving the app so far.  ")
+
+        let submissions = service.mockFeedbackSubmissions()
+        let submission = try #require(submissions.first)
+        #expect(submissions.count == 1)
+        #expect(submission.userId == parent.id)
+        #expect(submission.message == "Loving the app so far.")
+    }
+
+    @Test
+    @MainActor
+    func submittingFeedbackRejectsWhitespaceOnlyMessage() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        _ = try await service.createFamily(named: "Feedback Family", owner: parent)
+
+        let fixture = try await ParentSessionFixture.make(parent: parent, service: service)
+
+        do {
+            try await fixture.session.submitFeedback(message: "  \n\t  ")
+            Issue.record("Expected whitespace-only feedback to be rejected.")
+        } catch {
+            #expect((error as? LocalizedError)?.errorDescription == "Enter feedback before sending.")
+        }
+
+        #expect(service.mockFeedbackSubmissions().isEmpty)
+    }
+
+    @Test
+    @MainActor
+    func submittingFeedbackRequiresCurrentProfile() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let authUser = AuthenticatedUser(
+            id: "feedback-\(UUID().uuidString)",
+            displayName: "Feedback User",
+            email: "feedback@example.com"
+        )
+        let session = try makeParentSession(authUser: authUser, service: service)
+
+        do {
+            try await session.submitFeedback(message: "Need a better invite flow.")
+            Issue.record("Expected feedback submission without a loaded profile to fail.")
+        } catch {
+            #expect((error as? LocalizedError)?.errorDescription == "Unable to identify the current user.")
+        }
+
+        #expect(service.mockFeedbackSubmissions().isEmpty)
+    }
 }
 
 private struct GiftCardFixture {

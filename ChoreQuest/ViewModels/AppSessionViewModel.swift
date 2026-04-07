@@ -14,6 +14,20 @@ import UIKit
 import StripePaymentSheet
 #endif
 
+enum FeedbackSubmissionError: LocalizedError {
+    case emptyMessage
+    case missingProfile
+
+    var errorDescription: String? {
+        switch self {
+        case .emptyMessage:
+            return "Enter feedback before sending."
+        case .missingProfile:
+            return "Unable to identify the current user."
+        }
+    }
+}
+
 @MainActor
 final class AppSessionViewModel: ObservableObject {
     static let signInCancelledMessage = "Sign In Cancelled"
@@ -554,6 +568,19 @@ final class AppSessionViewModel: ObservableObject {
             handle(error)
         }
         await setProcessing(false)
+    }
+
+    func submitFeedback(message: String) async throws {
+        guard let profile = self.profile else {
+            throw FeedbackSubmissionError.missingProfile
+        }
+
+        let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedMessage.isEmpty else {
+            throw FeedbackSubmissionError.emptyMessage
+        }
+
+        try await firestoreService.submitFeedback(message: trimmedMessage, userId: profile.id)
     }
 
     func fetchHistory() async -> [HistoryEntry] {

@@ -26,9 +26,9 @@ struct FamilyInviteModal: View {
     private var shareMessage: String {
         switch role {
         case .parent:
-            return "Join my ChoreQuest family as a parent with this invite code: \(code)"
+            return "\(code)"
         case .kid:
-            return "Join my ChoreQuest family with this invite code: \(code)"
+            return "\(code)"
         }
     }
 
@@ -36,14 +36,7 @@ struct FamilyInviteModal: View {
         VStack(spacing: 18) {
             HStack {
                 Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 30, height: 30)
-                        .background(
-                            Circle()
-                                .fill(Color(.secondarySystemBackground))
-                        )
+                    GlassDismissXmark()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close Invite")

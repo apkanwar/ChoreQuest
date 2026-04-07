@@ -234,15 +234,21 @@ private extension EditChoreSheet {
     @ToolbarContentBuilder
     var toolbar: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel") { dismiss() }
+            Button(action: dismiss.callAsFunction) {
+                ToolbarDismissXmark()
+            }
+            .accessibilityLabel("Cancel")
         }
         ToolbarItem(placement: .confirmationAction) {
-            Button("Save") {
+            Button {
                 var updatedDraft = draft
                 updatedDraft.resetAllDueDates(to: updatedDraft.dueDate)
                 viewModel.update(updatedDraft)
                 dismiss()
+            } label: {
+                ToolbarConfirmationCheckmark()
             }
+            .accessibilityLabel("Save")
         }
     }
 

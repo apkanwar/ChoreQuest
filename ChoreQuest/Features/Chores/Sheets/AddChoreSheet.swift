@@ -225,11 +225,17 @@ private extension AddChoreSheet {
         @ToolbarContentBuilder
     var toolbar: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel") { dismiss() }
+            Button(action: dismiss.callAsFunction) {
+                ToolbarDismissXmark()
+            }
+            .accessibilityLabel("Cancel")
         }
         ToolbarItem(placement: .confirmationAction) {
-            Button("Save", action: save)
+            Button(action: save) {
+                ToolbarConfirmationCheckmark()
+            }
                 .disabled(trimmedName.isEmpty)
+                .accessibilityLabel("Save")
         }
     }
 

@@ -54,6 +54,51 @@ struct AppSectionHeader: View {
     }
 }
 
+struct ToolbarConfirmationCheckmark: View {
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.body.weight(.semibold))
+            .imageScale(.large)
+            .foregroundStyle(isEnabled ? .blue : .secondary)
+    }
+}
+
+struct ToolbarDismissXmark: View {
+    var body: some View {
+        Image(systemName: "xmark")
+            .font(.body.weight(.semibold))
+            .imageScale(.large)
+    }
+}
+
+struct GlassDismissXmark: View {
+    var body: some View {
+        let base = ToolbarDismissXmark()
+            .foregroundStyle(.black)
+            .frame(width: 44, height: 44)
+
+        if #available(iOS 18.0, macOS 15.0, *) {
+            if #available(iOS 26.0, *) {
+                base.glassEffect(.regular.interactive(), in: .circle)
+            } else {
+                base
+                    .background(
+                        Circle()
+                            .fill(Color(.systemBackground))
+                    )
+            }
+        } else {
+            base
+                .background(
+                    Circle()
+                        .fill(Color(.systemBackground))
+                )
+        }
+    }
+}
+
 struct AppCardStyle: ViewModifier {
     func body(content: Content) -> some View {
         content

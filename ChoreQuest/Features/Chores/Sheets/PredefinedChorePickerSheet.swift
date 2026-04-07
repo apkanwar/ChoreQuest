@@ -43,7 +43,10 @@ struct PredefinedChorePickerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                    Button(action: dismiss.callAsFunction) {
+                        ToolbarDismissXmark()
+                    }
+                    .accessibilityLabel("Done")
                 }
             }
             .presentationDetents([.medium, .large])

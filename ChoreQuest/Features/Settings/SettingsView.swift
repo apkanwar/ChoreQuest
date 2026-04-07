@@ -41,11 +41,17 @@ struct SettingsView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", action: dismiss.callAsFunction)
+                    Button(action: dismiss.callAsFunction) {
+                        ToolbarDismissXmark()
+                    }
+                    .accessibilityLabel("Close")
                 }
                 if hasUnsavedChanges {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") { performSave() }
+                        Button(action: performSave) {
+                            ToolbarConfirmationCheckmark()
+                        }
+                        .accessibilityLabel("Save")
                     }
                 }
             }

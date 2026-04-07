@@ -16,10 +16,12 @@ struct FamilyHomeView: View {
 
     @State private var selectedKid: Kid?
     @State private var selectedParent: Parent?
+    @State private var isPresentingFeedback = false
     @State private var isPresentingSettings = false
     @State private var activeInvite: FamilyInvitePresentation?
     @State private var isCreatingInvite = false
     @State private var inviteErrorMessage: String?
+    @State private var showsFeedbackConfirmation = false
 
     var body: some View {
         NavigationStack {
@@ -49,6 +51,14 @@ struct FamilyHomeView: View {
                     inviteOverlay
                 }
             }
+            .overlay(alignment: .top) {
+                if showsFeedbackConfirmation {
+                    feedbackConfirmationToast
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .padding()
+                        .zIndex(1)
+                }
+            }
             .sheet(item: $selectedKid) { kid in
                 EditKidSheet(kid: kid, viewModel: viewModel)
             }
@@ -56,12 +66,23 @@ struct FamilyHomeView: View {
                 EditParentColorSheet(parent: parent)
                     .environmentObject(session)
             }
+            .sheet(isPresented: $isPresentingFeedback) {
+                FeedbackSheet {
+                    presentFeedbackConfirmation()
+                }
+                .environmentObject(session)
+            }
             .sheet(isPresented: $isPresentingSettings) {
                 SettingsView()
                     .environmentObject(session)
             }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { isPresentingFeedback = true } label: {
+                        Image(systemName: "bubble.left")
+                    }
+                    .accessibilityLabel("Send Feedback")
+
                     Button { isPresentingSettings = true } label: {
                         Image(systemName: "gearshape")
                     }
@@ -169,6 +190,20 @@ private extension FamilyHomeView {
         }
     }
 
+    var feedbackConfirmationToast: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+            Text("Feedback sent")
+                .font(.headline)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.thinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(radius: 4)
+    }
+
     @MainActor
     func createInvite(for role: UserRole) async {
         guard let familyId = session.currentFamily?.id else { return }
@@ -198,6 +233,17 @@ private extension FamilyHomeView {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         }
         #endif
+    }
+
+    func presentFeedbackConfirmation() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+            showsFeedbackConfirmation = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            withAnimation(.easeInOut(duration: 0.25)) {
+                showsFeedbackConfirmation = false
+            }
+        }
     }
 }
 

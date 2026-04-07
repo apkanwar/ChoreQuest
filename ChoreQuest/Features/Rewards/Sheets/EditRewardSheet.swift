@@ -179,14 +179,20 @@ private extension EditRewardSheet {
     @ToolbarContentBuilder
     var toolbar: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel") { dismiss() }
+            Button(action: dismiss.callAsFunction) {
+                ToolbarDismissXmark()
+            }
+            .accessibilityLabel("Cancel")
         }
         ToolbarItem(placement: .confirmationAction) {
-            Button("Save") {
+            Button {
                 viewModel.update(updatedDraft)
                 dismiss()
+            } label: {
+                ToolbarConfirmationCheckmark()
             }
             .disabled(updatedDraft.kind == .standard ? updatedDraft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : !canSaveGiftCard)
+            .accessibilityLabel("Save")
         }
     }
 

@@ -4,6 +4,8 @@
 	<dict>
 		<key>NSCameraUsageDescription</key>
 		<string>QuestNest uses the camera so kids can take photos as proof of completed chores. Parents in the family can then view these images when reviewing submissions.</string>
+		<key>NSPhotoLibraryUsageDescription</key>
+		<string>QuestNest uses your photo library so kids can submit proof of completed chores to their parents.</string>
 		<key>CFBundleURLTypes</key>
 		<array>
 			<dict>

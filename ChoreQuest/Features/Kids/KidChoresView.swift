@@ -1,5 +1,4 @@
 import SwiftUI
-import PhotosUI
 import Combine
 #if canImport(UIKit)
 import UIKit
@@ -135,8 +134,8 @@ private extension KidChoresView {
                     isSubmitted: submittedChoreIDs.contains(assignment.chore.id),
                     canSubmit: canSubmit,
                     bonusLabel: bonusLabel(for: assignment.chore, dueDate: assignment.dueDate, canSubmit: canSubmit)
-                ) { item in
-                    Task { await submit(chore: assignment.chore, with: item) }
+                ) { data in
+                    Task { await submit(chore: assignment.chore, with: data) }
                 }
             }
         }
@@ -201,14 +200,10 @@ private extension KidChoresView {
         }
     }
 
-    func submit(chore: Chore, with item: PhotosPickerItem) async {
+    func submit(chore: Chore, with photoData: Data) async {
         guard let profile = session.profile, profile.familyId != nil else { return }
-        guard let data = try? await item.loadTransferable(type: Data.self) else {
-            await MainActor.run { self.errorMessage = "Could not read selected photo." }
-            return
-        }
         await MainActor.run { self.uploadingChoreId = chore.id }
-        await session.submitChoreEvidence(chore: chore, photoData: data)
+        await session.submitChoreEvidence(chore: chore, photoData: photoData)
         _ = await MainActor.run { self.submittedChoreIDs.insert(chore.id) }
         await refreshSubmitted()
         await MainActor.run {
@@ -231,9 +226,11 @@ private struct KidChoreRow: View {
     let isSubmitted: Bool
     let canSubmit: Bool
     let bonusLabel: String?
-    let onSubmit: (PhotosPickerItem) -> Void
+    let onSubmit: (Data) -> Void
 
-    @State private var selectedItem: PhotosPickerItem?
+    @State private var isPresentingSourcePicker = false
+    @State private var selectedSource: KidChoreImageSource?
+    @State private var sourceErrorMessage: String?
 
     private var buttonTitle: String {
         if isSubmitted { return "Submitted" }
@@ -264,10 +261,21 @@ private struct KidChoreRow: View {
 
             rewardLine
 
-            PhotosPicker(selection: $selectedItem, matching: .images, photoLibrary: .shared()) {
+            Button {
+                isPresentingSourcePicker = true
+            } label: {
                 Text(buttonTitle)
                     .bold()
                     .frame(maxWidth: .infinity)
+            }
+            .confirmationDialog("Photo Source", isPresented: $isPresentingSourcePicker, titleVisibility: .hidden) {
+                Button("Take Picture") {
+                    openPicker(for: .camera)
+                }
+                Button("Choose From Library") {
+                    openPicker(for: .photoLibrary)
+                }
+                Button("Cancel", role: .cancel) {}
             }
             .buttonStyle(.borderedProminent)
             .disabled(isSubmitted || isSubmitting || !canSubmit)
@@ -276,15 +284,47 @@ private struct KidChoreRow: View {
         .appRowBackground(color: rowBackground)
         .opacity(chore.paused ? 0.6 : 1.0)
         .contentShape(Rectangle())
+        .fullScreenCover(item: $selectedSource) { source in
+            ChoreImagePicker(
+                source: source,
+                onImagePicked: { image in
+                    selectedSource = nil
+                    guard let data = image.jpegData(compressionQuality: 0.85) ?? image.pngData() else {
+                        sourceErrorMessage = "Could not read selected photo."
+                        return
+                    }
+                    onSubmit(data)
+                },
+                onCancel: {
+                    selectedSource = nil
+                }
+            )
+        }
+        .alert("Error", isPresented: isSourceErrorPresented) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(sourceErrorMessage ?? "Unknown error")
+        }
         #if os(iOS)
         .hoverEffect(.lift)
         #endif
-        .onChange(of: selectedItem) { _, newItem in
-            if let item = newItem {
-                onSubmit(item)
-                selectedItem = nil
-            }
+    }
+
+    private var isSourceErrorPresented: Binding<Bool> {
+        Binding(
+            get: { sourceErrorMessage != nil },
+            set: { if !$0 { sourceErrorMessage = nil } }
+        )
+    }
+
+    private func openPicker(for source: KidChoreImageSource) {
+        #if canImport(UIKit)
+        if source == .camera && !UIImagePickerController.isSourceTypeAvailable(.camera) {
+            sourceErrorMessage = "Camera is not available on this device."
+            return
         }
+        #endif
+        selectedSource = source
     }
 
     private var metaLine: some View {
@@ -337,6 +377,61 @@ private struct KidChoreRow: View {
         .padding(.horizontal, 8)
     }
 }
+
+private enum KidChoreImageSource: String, Identifiable {
+    case camera
+    case photoLibrary
+
+    var id: String { rawValue }
+}
+
+#if canImport(UIKit)
+private struct ChoreImagePicker: UIViewControllerRepresentable {
+    let source: KidChoreImageSource
+    let onImagePicked: (UIImage) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.delegate = context.coordinator
+        picker.allowsEditing = false
+        picker.modalPresentationStyle = .fullScreen
+        picker.sourceType = source == .camera ? .camera : .photoLibrary
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
+        private let parent: ChoreImagePicker
+
+        init(parent: ChoreImagePicker) {
+            self.parent = parent
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.onCancel()
+            picker.dismiss(animated: true)
+        }
+
+        func imagePickerController(
+            _ picker: UIImagePickerController,
+            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+        ) {
+            guard let image = (info[.editedImage] ?? info[.originalImage]) as? UIImage else {
+                picker.dismiss(animated: true)
+                return
+            }
+            parent.onImagePicked(image)
+            picker.dismiss(animated: true)
+        }
+    }
+}
+#endif
 
 #if DEBUG
 #Preview("Kid Chores") {

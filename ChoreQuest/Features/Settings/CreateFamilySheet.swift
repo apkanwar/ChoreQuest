@@ -30,11 +30,16 @@ struct CreateFamilySheet: View {
                     .accessibilityLabel("Cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
+                    Button {
                         onSubmit(familyName)
                         dismiss()
+                    } label: {
+                        ToolbarConfirmationCheckmark()
                     }
                     .disabled(familyName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .tint(Color.blue)
+                    .buttonStyle(.glassProminent)
+                    .accessibilityLabel("Create")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -80,7 +85,7 @@ struct JoinFamilySheet: View {
                     .accessibilityLabel("Cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Join") {
+                    Button {
                         let trimmed = joinCode.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
                         if session.currentFamily != nil {
@@ -89,8 +94,13 @@ struct JoinFamilySheet: View {
                             onSubmit(trimmed)
                             dismiss()
                         }
+                    } label: {
+                        ToolbarConfirmationCheckmark()
                     }
                     .disabled(joinCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .tint(Color.blue)
+                    .buttonStyle(.glassProminent)
+                    .accessibilityLabel("Join")
                 }
             }
             .scrollContentBackground(.hidden)

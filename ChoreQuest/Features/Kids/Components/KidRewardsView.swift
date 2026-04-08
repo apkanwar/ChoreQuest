@@ -328,24 +328,24 @@ private struct KidRewardTile: View {
                         }
                     }
 
-                    HStack {
-                        Label("Cost: \(reward.cost) stars", systemImage: "star.circle")
-                            .labelStyle(.titleAndIcon)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(Color.yellow.opacity(0.3)))
+                    WrappingBadgeRow {
+                        AppCapsuleBadge(
+                            title: "Cost: \(reward.cost) stars",
+                            systemImage: "star.circle",
+                            backgroundColor: Color.yellow.opacity(0.3)
+                        )
+                        .font(.footnote)
+
                         if reward.isGiftCard, let value = reward.formattedGiftCardAmount {
-                            Label(value, systemImage: "dollarsign.circle")
-                                .labelStyle(.titleAndIcon)
+                            AppCapsuleBadge(
+                                title: value,
+                                systemImage: "dollarsign.circle",
+                                backgroundColor: Color.green.opacity(0.3)
+                            )
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Capsule().fill(Color.green.opacity(0.3)))
                         }
                     }
+                    .foregroundStyle(.secondary)
                 }
 
                 Spacer()

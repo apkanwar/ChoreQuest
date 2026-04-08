@@ -96,22 +96,24 @@ struct RewardRow: View {
     }
 
     private var rewardCost: some View {
-        HStack {
-            Label("\(reward.cost) stars", systemImage: "star.circle")
-                .labelStyle(.titleAndIcon)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(Color.yellow.opacity(0.3)))
+        WrappingBadgeRow {
+            AppCapsuleBadge(
+                title: "\(reward.cost) stars",
+                systemImage: "star.circle",
+                backgroundColor: Color.yellow.opacity(0.3)
+            )
+            .font(.footnote)
+
             if reward.isGiftCard, let value = reward.formattedGiftCardAmount {
-                Label(value, systemImage: "dollarsign.circle")
-                    .font(.caption)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color.green.opacity(0.18), in: Capsule())
+                AppCapsuleBadge(
+                    title: value,
+                    systemImage: "dollarsign.circle",
+                    backgroundColor: Color.green.opacity(0.18)
+                )
+                .font(.caption)
             }
         }
+        .foregroundStyle(.secondary)
     }
 }
 

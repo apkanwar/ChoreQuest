@@ -112,18 +112,18 @@ struct ChoreRow: View {
     }
 
     private var rewardLine: some View {
-        HStack(spacing: 12) {
-            Label("+\(chore.rewardStars)", systemImage: "star.circle")
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(Color.green.opacity(0.25)))
+        WrappingBadgeRow {
+            AppCapsuleBadge(
+                title: "+\(chore.rewardStars)",
+                systemImage: "star.circle",
+                backgroundColor: Color.green.opacity(0.25)
+            )
 
-            Divider().frame(height: 12)
-
-            Label("-\(chore.punishmentStars)", systemImage: "exclamationmark.triangle")
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(Color.orange.opacity(0.25)))
+            AppCapsuleBadge(
+                title: "-\(chore.punishmentStars)",
+                systemImage: "exclamationmark.triangle",
+                backgroundColor: Color.orange.opacity(0.25)
+            )
         }
         .font(.footnote)
         .foregroundStyle(.secondary)

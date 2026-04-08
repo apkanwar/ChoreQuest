@@ -61,7 +61,7 @@ struct ToolbarConfirmationCheckmark: View {
         Image(systemName: "checkmark")
             .font(.body.weight(.semibold))
             .imageScale(.large)
-            .foregroundStyle(isEnabled ? .blue : .secondary)
+            .foregroundStyle(isEnabled ? .white : .secondary)
     }
 }
 

@@ -46,6 +46,8 @@ struct FeedbackSheet: View {
                         ToolbarConfirmationCheckmark()
                     }
                     .disabled(trimmedMessage.isEmpty || isSubmitting)
+                    .tint(Color.blue)
+                    .buttonStyle(.glassProminent)
                     .accessibilityLabel("Send")
                 }
             }

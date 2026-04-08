@@ -42,6 +42,8 @@ struct EditParentColorSheet: View {
                     Button { Task { await save() } } label: {
                         ToolbarConfirmationCheckmark()
                     }
+                    .tint(Color.blue)
+                    .buttonStyle(.glassProminent)
                     .accessibilityLabel("Save")
                 }
             }

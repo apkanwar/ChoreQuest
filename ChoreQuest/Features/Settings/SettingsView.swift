@@ -51,6 +51,8 @@ struct SettingsView: View {
                         Button(action: performSave) {
                             ToolbarConfirmationCheckmark()
                         }
+                        .tint(Color.blue)
+                        .buttonStyle(.glassProminent)
                         .accessibilityLabel("Save")
                     }
                 }

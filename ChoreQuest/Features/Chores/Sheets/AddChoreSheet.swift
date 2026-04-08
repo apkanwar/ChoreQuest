@@ -235,6 +235,8 @@ private extension AddChoreSheet {
                 ToolbarConfirmationCheckmark()
             }
                 .disabled(trimmedName.isEmpty)
+                .tint(Color.blue)
+                .buttonStyle(.glassProminent)
                 .accessibilityLabel("Save")
         }
     }

@@ -96,6 +96,8 @@ private extension EditKidSheet {
                 ToolbarConfirmationCheckmark()
             }
                 .disabled(trimmedName.isEmpty)
+                .tint(Color.blue)
+                .buttonStyle(.glassProminent)
                 .accessibilityLabel("Save")
         }
     }

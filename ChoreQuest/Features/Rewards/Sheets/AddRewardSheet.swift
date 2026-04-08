@@ -184,6 +184,8 @@ private extension AddRewardSheet {
                 ToolbarConfirmationCheckmark()
             }
                 .disabled(kind == .standard ? trimmedName.isEmpty : !canSaveGiftCard)
+                .tint(Color.blue)
+                .buttonStyle(.glassProminent)
                 .accessibilityLabel("Save")
         }
     }

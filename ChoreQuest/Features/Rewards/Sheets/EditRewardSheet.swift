@@ -192,6 +192,8 @@ private extension EditRewardSheet {
                 ToolbarConfirmationCheckmark()
             }
             .disabled(updatedDraft.kind == .standard ? updatedDraft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : !canSaveGiftCard)
+            .tint(Color.blue)
+            .buttonStyle(.glassProminent)
             .accessibilityLabel("Save")
         }
     }

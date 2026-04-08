@@ -248,6 +248,8 @@ private extension EditChoreSheet {
             } label: {
                 ToolbarConfirmationCheckmark()
             }
+            .tint(Color.blue)
+            .buttonStyle(.glassProminent)
             .accessibilityLabel("Save")
         }
     }

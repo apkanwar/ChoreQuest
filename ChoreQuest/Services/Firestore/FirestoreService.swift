@@ -95,6 +95,7 @@ final class FirebaseFirestoreService: FirestoreService {
         static let rewards = "rewards"
         static let invites = "invites"
         static let submissions = "submissions"
+        static let submissionReviewRequests = "submissionReviewRequests"
         static let history = "history"
         static let wallet = "wallet"
         static let walletLedger = "walletLedger"
@@ -107,12 +108,89 @@ final class FirebaseFirestoreService: FirestoreService {
     private let functions = Functions.functions(region: "us-east1")
 #endif
 
+    private enum SubmissionReviewRequestStatus: String {
+        case pending
+        case completed
+        case failed
+    }
+
     private func currentUid(fallback: String) -> String {
 #if canImport(FirebaseAuth)
         return Auth.auth().currentUser?.uid ?? fallback
 #else
         return fallback
 #endif
+    }
+
+    private func makeSubmissionReviewRequestData(
+        reviewerUid: String,
+        submissionId: UUID,
+        status: SubmissionStatus,
+        rejectionReason: String?,
+        giftCardFulfillment: GiftCardFulfillment?
+    ) -> [String: Any] {
+        var data: [String: Any] = [
+            "requesterUid": reviewerUid,
+            "submissionId": submissionId.uuidString,
+            "decision": status.rawValue,
+            "status": SubmissionReviewRequestStatus.pending.rawValue,
+            "createdAt": FieldValue.serverTimestamp()
+        ]
+        if let rejectionReason {
+            data["note"] = rejectionReason
+        }
+        if let giftCardFulfillment {
+            let sanitized = giftCardFulfillment.sanitized
+            var payload: [String: Any] = [:]
+            if !sanitized.claimURL.isEmpty { payload["claimURL"] = sanitized.claimURL }
+            if !sanitized.code.isEmpty { payload["code"] = sanitized.code }
+            if !sanitized.pin.isEmpty { payload["pin"] = sanitized.pin }
+            if !sanitized.note.isEmpty { payload["note"] = sanitized.note }
+            if let providerMetadata = sanitized.providerMetadata, !providerMetadata.isEmpty {
+                payload["providerMetadata"] = providerMetadata
+            }
+            if !payload.isEmpty {
+                data["giftCardFulfillment"] = payload
+            }
+        }
+        return data
+    }
+
+    private func waitForSubmissionReviewRequestCompletion(
+        requestRef: DocumentReference,
+        timeoutNanoseconds: UInt64 = 45_000_000_000
+    ) async throws {
+        let sleepInterval: UInt64 = 250_000_000
+        let deadline = DispatchTime.now().uptimeNanoseconds + timeoutNanoseconds
+
+        while true {
+            let snapshot = try await requestRef.getDocument()
+            let data = snapshot.data() ?? [:]
+            let statusRaw = data["status"] as? String ?? SubmissionReviewRequestStatus.pending.rawValue
+            switch SubmissionReviewRequestStatus(rawValue: statusRaw) ?? .pending {
+            case .completed:
+                return
+            case .failed:
+                let message = (data["errorMessage"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                throw NSError(
+                    domain: "FirebaseFirestoreService",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: message?.isEmpty == false ? message! : "Unable to review submission."]
+                )
+            case .pending:
+                break
+            }
+
+            if DispatchTime.now().uptimeNanoseconds >= deadline {
+                throw NSError(
+                    domain: "FirebaseFirestoreService",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "Submission review is still processing. Refresh and try again in a moment."]
+                )
+            }
+
+            try await Task.sleep(nanoseconds: sleepInterval)
+        }
     }
 
     private func findInviteByScanningFamilies(code: String) async throws -> QueryDocumentSnapshot? {
@@ -193,7 +271,7 @@ final class FirebaseFirestoreService: FirestoreService {
     func addAPNSToken(_ token: String, forUserId userId: String) async throws {
         let updates: [String: Any] = [
             "apnsTokens": FieldValue.arrayUnion([token]),
-            "apnsToken": token,
+            "apnsToken": FieldValue.delete(),
             "updatedAt": FieldValue.serverTimestamp()
         ]
         try await db.collection(Collection.users).document(userId).setData(updates, merge: true)
@@ -209,19 +287,9 @@ final class FirebaseFirestoreService: FirestoreService {
     }
 
     func sendChoreAssignmentNotifications(familyId: String, choreId: UUID, addedKidIds: [String]) async throws {
-#if canImport(FirebaseFunctions)
-        guard !addedKidIds.isEmpty else { return }
-        let callable = functions.httpsCallable("sendChoreAssignmentNotifications")
-        let payload: [String: Any] = [
-            "familyId": familyId,
-            "choreId": choreId.uuidString,
-            "addedKidIds": addedKidIds
-        ]
-        _ = try await callable.call(payload)
-#else
-        // Firebase Functions not available in this build configuration.
+        // Assignment notifications are dispatched server-side from Firestore triggers.
+        _ = (familyId, choreId, addedKidIds)
         return
-#endif
     }
 
     func createFamily(named name: String, owner profile: UserProfile) async throws -> Family {
@@ -450,15 +518,11 @@ final class FirebaseFirestoreService: FirestoreService {
             throw NSError(domain: "FirestoreService", code: 410, userInfo: [NSLocalizedDescriptionKey: "Family is archived."])
         }
 
-        async let membersTask = fetchFamilyProfiles(familyId: family.id)
-        async let choresTask = fetchChores(familyId: family.id)
-        async let rewardsTask = fetchRewards(familyId: family.id)
-
-        let members = try await membersTask
+        let members = try await fetchFamilyProfiles(familyId: family.id)
         let kids = buildKids(from: members)
         let parents = buildParents(from: members)
-        let chores = try await choresTask
-        let rewards = try await rewardsTask
+        let chores = try await fetchChores(familyId: family.id)
+        let rewards = try await fetchRewards(familyId: family.id)
 
         return FamilyDataSnapshot(family: family, kids: kids, parents: parents, chores: chores, rewards: rewards)
     }
@@ -1311,32 +1375,26 @@ final class FirebaseFirestoreService: FirestoreService {
         giftCardFulfillment: GiftCardFulfillment?
     ) async throws {
         guard status != .pending else { return }
-#if canImport(FirebaseFunctions)
-        let callable = functions.httpsCallable("approveOrRejectSubmission")
-        var data: [String: Any] = [
-            "familyId": familyId,
-            "submissionId": submissionId.uuidString,
-            "decision": status.rawValue
-        ]
-        if let rejectionReason { data["note"] = rejectionReason }
-        if let giftCardFulfillment {
-            let sanitized = giftCardFulfillment.sanitized
-            var payload: [String: Any] = [:]
-            if !sanitized.claimURL.isEmpty { payload["claimURL"] = sanitized.claimURL }
-            if !sanitized.code.isEmpty { payload["code"] = sanitized.code }
-            if !sanitized.pin.isEmpty { payload["pin"] = sanitized.pin }
-            if !sanitized.note.isEmpty { payload["note"] = sanitized.note }
-            if let providerMetadata = sanitized.providerMetadata, !providerMetadata.isEmpty {
-                payload["providerMetadata"] = providerMetadata
-            }
-            if !payload.isEmpty {
-                data["giftCardFulfillment"] = payload
-            }
+        let reviewerUid = currentUid(fallback: "")
+        guard !reviewerUid.isEmpty else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Authentication is required to review submissions."]
+            )
         }
-        _ = try await callable.call(data)
-#else
-        throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to review submissions."])
-#endif
+
+        let familyRef = db.collection(Collection.families).document(familyId)
+        let requestRef = familyRef.collection(Collection.submissionReviewRequests).document()
+        let data = makeSubmissionReviewRequestData(
+            reviewerUid: reviewerUid,
+            submissionId: submissionId,
+            status: status,
+            rejectionReason: rejectionReason,
+            giftCardFulfillment: giftCardFulfillment
+        )
+        try await requestRef.setData(data, merge: false)
+        try await waitForSubmissionReviewRequestCompletion(requestRef: requestRef)
     }
 
     func updateKidStars(kidId: String, delta: Int, familyId: String) async throws -> Int {

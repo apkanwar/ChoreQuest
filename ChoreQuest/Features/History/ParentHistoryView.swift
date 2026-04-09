@@ -471,9 +471,8 @@ private extension ParentHistoryView {
 
     func reloadAll() async {
         await MainActor.run { isLoading = true }
-        async let historyTask = session.fetchHistory()
-        async let submissionsTask = fetchSubmissions()
-        let (history, subs) = await (historyTask, submissionsTask)
+        let history = await session.fetchHistory()
+        let subs = await fetchSubmissions()
         await MainActor.run {
             entries = applyIconResolution(to: history)
             submissions = subs

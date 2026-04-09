@@ -10,8 +10,8 @@ final class PushNotificationService: NSObject {
     private let authService: AuthService
     private let firestoreService: FirestoreService
     private let userDefaults: UserDefaults
-    private let tokenDefaultsKey = "PushNotificationService.apnsToken"
-    private let syncedUserDefaultsKey = "PushNotificationService.syncedUserId"
+    private let tokenDefaultsKey = "PushNotificationService.apnsTokens.current"
+    private let legacyTokenDefaultsKey = "PushNotificationService.apnsToken"
 
     init(
         authService: AuthService = AuthServiceFactory.make(),
@@ -48,6 +48,7 @@ final class PushNotificationService: NSObject {
     func handleDeviceToken(_ deviceToken: Data) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
         userDefaults.set(token, forKey: tokenDefaultsKey)
+        userDefaults.removeObject(forKey: legacyTokenDefaultsKey)
         Task { await saveDeviceToken(token) }
     }
 
@@ -55,13 +56,13 @@ final class PushNotificationService: NSObject {
     func saveDeviceToken(_ token: String) async -> Bool {
         guard let userId = authService.currentUser?.id else {
             userDefaults.set(token, forKey: tokenDefaultsKey)
+            userDefaults.removeObject(forKey: legacyTokenDefaultsKey)
             return false
         }
-        if token == cachedToken, lastSyncedUserId == userId { return true }
         do {
             try await firestoreService.addAPNSToken(token, forUserId: userId)
             userDefaults.set(token, forKey: tokenDefaultsKey)
-            userDefaults.set(userId, forKey: syncedUserDefaultsKey)
+            userDefaults.removeObject(forKey: legacyTokenDefaultsKey)
             return true
         } catch {
             NSLog("Failed to save APNs token: \(error.localizedDescription)")
@@ -75,19 +76,16 @@ final class PushNotificationService: NSObject {
         guard let userId else { return }
         do {
             try await firestoreService.removeAPNSToken(token, forUserId: userId)
-            if lastSyncedUserId == userId {
-                userDefaults.removeObject(forKey: syncedUserDefaultsKey)
-            }
         } catch {
             NSLog("Failed to remove APNs token: \(error.localizedDescription)")
         }
     }
 
     private var cachedToken: String? {
-        userDefaults.string(forKey: tokenDefaultsKey)
+        currentCachedToken ?? userDefaults.string(forKey: legacyTokenDefaultsKey)
     }
 
-    private var lastSyncedUserId: String? {
-        userDefaults.string(forKey: syncedUserDefaultsKey)
+    private var currentCachedToken: String? {
+        userDefaults.string(forKey: tokenDefaultsKey)
     }
 }

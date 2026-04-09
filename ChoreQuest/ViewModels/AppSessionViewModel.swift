@@ -65,7 +65,6 @@ final class AppSessionViewModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var isSyncSuspended = false
     private var isProcessingOverdue = false
-    private var lastChoreAssignments: [UUID: Set<String>] = [:]
     private var cachedPredefinedChores: [PredefinedChoreTemplate]?
     private var cachedBonusValues: ChoreBonusValues?
     private var cachedGiftCardCatalogByCurrency: [String: [GiftCardCatalogItem]] = [:]
@@ -829,9 +828,8 @@ final class AppSessionViewModel: ObservableObject {
 
     func ensureParentConfigLoaded() async {
         guard profile?.role == .parent, profile?.familyId != nil else { return }
-        async let predefinedChores: [PredefinedChoreTemplate] = fetchPredefinedChores()
-        async let giftCardCatalog: [GiftCardCatalogItem] = fetchGiftCardCatalog()
-        _ = await (predefinedChores, giftCardCatalog)
+        _ = await fetchPredefinedChores()
+        _ = await fetchGiftCardCatalog()
         await preloadBonusValues()
     }
 
@@ -1057,17 +1055,8 @@ private extension AppSessionViewModel {
                 guard !self.isSyncSuspended else { return }
                 guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else { return }
                 Task { [chores] in
-                    let addedAssignments = self.addedAssignments(from: chores)
                     do {
                         try await self.firestoreService.saveChores(chores, familyId: familyId)
-                        for event in addedAssignments where !event.addedKidIds.isEmpty {
-                            try? await self.firestoreService.sendChoreAssignmentNotifications(
-                                familyId: familyId,
-                                choreId: event.choreId,
-                                addedKidIds: Array(event.addedKidIds)
-                            )
-                        }
-                        self.updateAssignmentSnapshot(with: chores)
                     } catch {
                         self.handle(error)
                     }
@@ -1245,9 +1234,6 @@ private extension AppSessionViewModel {
                 self.choresViewModel.replace(chores: snapshot.chores)
                 self.choresViewModel.replaceAvailableKids(with: snapshot.kids)
                 self.choresViewModel.replacePredefinedChores(with: predefinedChores)
-                self.lastChoreAssignments = Dictionary(
-                    uniqueKeysWithValues: snapshot.chores.map { ($0.id, Set($0.assignees.map(\.userId))) }
-                )
                 self.rewardsViewModel.replace(rewards: snapshot.rewards)
                 self.familyWallet = walletSnapshot.wallet
                 self.walletLedger = walletSnapshot.ledger
@@ -1290,7 +1276,6 @@ private extension AppSessionViewModel {
         familyWallet = .empty
         walletLedger = []
         giftCardVaultItems = []
-        lastChoreAssignments = [:]
         cachedPredefinedChores = nil
         cachedBonusValues = nil
         cachedGiftCardCatalogByCurrency = [:]
@@ -1461,23 +1446,6 @@ private extension AppSessionViewModel {
         #if canImport(UIKit)
         pushService.requestPermissionAndRegister()
         #endif
-    }
-
-    private func addedAssignments(from chores: [Chore]) -> [(choreId: UUID, addedKidIds: Set<String>)] {
-        var results: [(UUID, Set<String>)] = []
-        for chore in chores {
-            let prev = lastChoreAssignments[chore.id] ?? Set<String>()
-            let current = Set(chore.assignees.map(\.userId))
-            let added = current.subtracting(prev)
-            if !added.isEmpty {
-                results.append((chore.id, added))
-            }
-        }
-        return results
-    }
-
-    private func updateAssignmentSnapshot(with chores: [Chore]) {
-        lastChoreAssignments = Dictionary(uniqueKeysWithValues: chores.map { ($0.id, Set($0.assignees.map(\.userId))) })
     }
 
     func processOverdueChores() async {
@@ -1683,9 +1651,6 @@ extension AppSessionViewModel {
         self.choresViewModel.replaceAvailableKids(with: snapshot.kids)
         self.choresViewModel.replacePredefinedChores(with: cachedPredefinedChores ?? [])
         self.rewardsViewModel.replace(rewards: snapshot.rewards)
-        self.lastChoreAssignments = Dictionary(
-            uniqueKeysWithValues: snapshot.chores.map { ($0.id, Set($0.assignees.map(\.userId))) }
-        )
         self.state = .parent(profile)
         scheduleParentConfigPreloadIfNeeded()
     }

@@ -1469,44 +1469,45 @@ private extension AppSessionViewModel {
             var updated = chore
 
             for assignee in overdueAssignees {
-                let penalty = -chore.punishmentStars
-                let appliedPenalty: Int
+                let rescheduledDueDate: Date?
+                switch chore.frequency {
+                case .once:
+                    rescheduledDueDate = nil
+                case .daily, .weekly, .monthly:
+                    rescheduledDueDate = nextDueDate(
+                        for: chore.frequency,
+                        from: assignee.dueDate,
+                        relativeTo: today
+                    )
+                }
+
+                let result: OverdueChorePenaltyProcessingResult
                 do {
-                    appliedPenalty = try await self.firestoreService.updateKidStars(
+                    result = try await self.firestoreService.processOverdueChorePenalty(
+                        familyId: familyId,
+                        choreId: chore.id,
                         kidId: assignee.userId,
-                        delta: penalty,
-                        familyId: familyId
+                        expectedDueDate: assignee.dueDate,
+                        rescheduledDueDate: rescheduledDueDate
                     )
                 } catch {
                     continue
                 }
 
-                if appliedPenalty != 0 {
+                if result.didProcess, result.appliedPenalty != 0 {
                     await MainActor.run {
-                        self.familyViewModel.addStars(toKidId: assignee.userId, delta: appliedPenalty)
+                        self.familyViewModel.addStars(toKidId: assignee.userId, delta: result.appliedPenalty)
                     }
                 }
 
-                let dueText = DateFormatter.localizedString(from: assignee.dueDate, dateStyle: .medium, timeStyle: .none)
-                let entry = HistoryEntry(
-                    type: .choreMissed,
-                    kidId: assignee.userId,
-                    title: chore.name,
-                    icon: chore.icon,
-                    amount: appliedPenalty,
-                    choreId: chore.id,
-                    note: "Missed due on \(dueText)"
-                )
-                do { try await self.firestoreService.addHistoryEntry(entry, familyId: familyId) } catch { /* non-fatal */ }
-
-                switch chore.frequency {
-                case .once:
+                if let resolvedDueDate = result.resolvedDueDate {
+                    if updated.isAssigned(to: assignee.userId) {
+                        updated.setDueDate(resolvedDueDate, for: assignee.userId)
+                    } else {
+                        updated.addAssignee(assignee.userId, dueDate: resolvedDueDate)
+                    }
+                } else {
                     updated.removeAssignee(assignee.userId)
-                case .daily, .weekly, .monthly:
-                    updated.setDueDate(
-                        nextDueDate(for: chore.frequency, from: assignee.dueDate, relativeTo: today),
-                        for: assignee.userId
-                    )
                 }
             }
 

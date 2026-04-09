@@ -1226,6 +1226,71 @@ struct ChoreQuestTests {
     }
 
     @Test
+    @MainActor
+    func overdueProcessingIsIdempotentAcrossStaleParentSessions() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat",
+            role: .parent
+        )
+        let family = try await service.createFamily(named: "Overdue Idempotency", owner: parent)
+        let kidInvite = try await service.createInvite(
+            familyId: family.id,
+            role: .kid,
+            maxUses: 1
+        )
+        let kid = UserProfile(
+            id: "kid-\(UUID().uuidString)",
+            displayName: "Kid Kim"
+        )
+        _ = try await service.joinFamily(withInviteCode: kidInvite.code, user: kid)
+        _ = try await service.updateKidStars(kidId: kid.id, delta: 7, familyId: family.id)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
+        let today = calendar.startOfDay(for: Date())
+        let overdueDate = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+        let expectedNextDueDate = try #require(calendar.date(byAdding: .day, value: 7, to: overdueDate))
+
+        let chore = Chore(
+            name: "Hallway Sweep",
+            assignees: [ChoreAssignee(userId: kid.id, dueDate: overdueDate)],
+            dueDate: overdueDate,
+            rewardStars: 5,
+            punishmentStars: 4,
+            frequency: .weekly,
+            icon: "🧹"
+        )
+        try await service.saveChores([chore], familyId: family.id)
+
+        let firstSession = try await ParentSessionFixture.make(parent: parent, service: service)
+        let secondSession = try await ParentSessionFixture.make(parent: parent, service: service)
+
+        await firstSession.session.processOverdueChoresForTesting()
+        await secondSession.session.processOverdueChoresForTesting()
+
+        let history = try await service.fetchHistory(familyId: family.id)
+        #expect(history.count == 1)
+        let historyEntry = try #require(history.first)
+        #expect(historyEntry.type == .choreMissed)
+        #expect(historyEntry.amount == -4)
+        #expect(historyEntry.assignmentDueDate == overdueDate)
+
+        let refreshedSnapshot = try await service.fetchFamilySnapshot(familyId: family.id)
+        let updatedChore = try #require(refreshedSnapshot.chores.first(where: { $0.id == chore.id }))
+        #expect(updatedChore.dueDate(for: kid.id) == expectedNextDueDate)
+
+        let kidProfile = try await service.fetchUserProfile(uid: kid.id)
+        #expect(kidProfile?.stars == 3)
+
+        let secondLocalChore = try #require(secondSession.choresViewModel.chores.first(where: { $0.id == chore.id }))
+        #expect(secondLocalChore.dueDate(for: kid.id) == expectedNextDueDate)
+    }
+
+    @Test
     func deletingLastParentDeletesFamilyAndDetachesRemainingMembers() async throws {
         let service = MockFirestoreService.shared
         service.resetForTesting()

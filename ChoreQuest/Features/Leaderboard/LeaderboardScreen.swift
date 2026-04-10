@@ -47,7 +47,7 @@ struct LeaderboardScreen: View {
                         Text("\(currentKidStars)")
                             .monospacedDigit()
                     }
-                    .foregroundStyle(Color.yellow)
+                    .foregroundStyle(.black)
                 }
                 .accessibilityLabel("Stars \(currentKidStars)")
             }

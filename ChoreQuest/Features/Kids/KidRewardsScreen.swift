@@ -21,7 +21,7 @@ struct KidRewardsScreen: View {
                             Text("\(currentKidStars)")
                                 .monospacedDigit()
                         }
-                        .foregroundStyle(Color.yellow)
+                        .foregroundStyle(Color(red: 1, green: 0.7529411765, blue: 0)) //#FFC000
                     }
                     .accessibilityLabel("Stars \(currentKidStars)")
                 }

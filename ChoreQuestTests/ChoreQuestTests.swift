@@ -298,6 +298,66 @@ struct ChoreQuestTests {
     }
 
     @Test
+    func approvingPendingGiftCardAfterRewardEditUsesLatestCostAndValue() async throws {
+        let fixture = try await GiftCardFixture.make(
+            provider: .manual,
+            initialStars: 300,
+            walletMinor: 2_000
+        )
+
+        var updatedReward = fixture.reward
+        updatedReward.name = "Tim Hortons Large Gift Card"
+        updatedReward.cost = 140
+        updatedReward.giftCardConfig = GiftCardConfig(
+            provider: .manual,
+            brandCode: nil,
+            brandName: "Tim Hortons",
+            displayValueMinor: 1_000,
+            currencyCode: GiftCardCatalog.defaultCurrencyCode
+        )
+        try await fixture.service.saveRewards([updatedReward], familyId: fixture.family.id)
+
+        try await fixture.service.updateSubmissionStatus(
+            familyId: fixture.family.id,
+            submissionId: fixture.submission.id,
+            status: .approved,
+            rejectionReason: nil,
+            giftCardFulfillment: GiftCardFulfillment(
+                claimURL: "https://example.com/redeem",
+                note: "Delivered by parent"
+            )
+        )
+
+        let kidProfile = try await fixture.service.fetchUserProfile(uid: fixture.kid.id)
+        #expect(kidProfile?.stars == 160)
+
+        let walletSnapshot = try await fixture.service.fetchFamilyWalletSnapshot(familyId: fixture.family.id)
+        let expectedWalletChargeMinor = try #require(updatedReward.giftCardConfig?.walletChargeMinor)
+        #expect(walletSnapshot.wallet.availableMinor == 2_000 - expectedWalletChargeMinor)
+
+        let debit = try #require(walletSnapshot.ledger.first(where: { $0.type == .giftCardDebit }))
+        #expect(debit.rewardName == updatedReward.name)
+        #expect(debit.faceValueMinor == 1_000)
+        #expect(debit.walletChargeMinor == expectedWalletChargeMinor)
+
+        let vaultItems = try await fixture.service.fetchGiftCardVaultItems(
+            familyId: fixture.family.id,
+            userId: fixture.kid.id,
+            role: .kid
+        )
+        let deliveredCard = try #require(vaultItems.first)
+        #expect(deliveredCard.rewardName == updatedReward.name)
+        #expect(deliveredCard.valueMinor == 1_000)
+        #expect(deliveredCard.claimURL == "https://example.com/redeem")
+
+        let history = try await fixture.service.fetchHistory(familyId: fixture.family.id)
+        let historyEntry = try #require(history.first)
+        #expect(historyEntry.title == updatedReward.name)
+        #expect(historyEntry.amount == -140)
+        #expect(historyEntry.note == "Delivered by parent")
+    }
+
+    @Test
     func providerGiftCardOrderFailureLeavesSubmissionPendingAndWalletUnchanged() async throws {
         let fixture = try await GiftCardFixture.make()
         fixture.service.configureMockGiftBit(orderShouldFail: true)
@@ -534,6 +594,74 @@ struct ChoreQuestTests {
         let history = try await service.fetchHistory(familyId: family.id)
         let historyEntry = try #require(history.first)
         #expect(historyEntry.amount == 13)
+        #expect(historyEntry.assignmentDueDate == dueDate)
+    }
+
+    @Test
+    @MainActor
+    func approvingPendingChoreAfterRewardEditUsesLatestBaseStars() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+        service.configureMockBonusValues(.default)
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Edited Chore Reward Test", owner: parent)
+        let invite = try await service.createInvite(
+            familyId: family.id,
+            role: .kid,
+            maxUses: 1
+        )
+        let kid = UserProfile(
+            id: "kid-\(UUID().uuidString)",
+            displayName: "Kid Kim"
+        )
+        _ = try await service.joinFamily(withInviteCode: invite.code, user: kid)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
+        let today = calendar.startOfDay(for: Date())
+        let dueDate = try #require(calendar.date(byAdding: .day, value: 6, to: today))
+
+        var chore = Chore(
+            name: "Garage Sweep",
+            assignees: [ChoreAssignee(userId: kid.id, dueDate: dueDate)],
+            dueDate: dueDate,
+            rewardStars: 10,
+            punishmentStars: 3,
+            frequency: .weekly,
+            icon: "🧹"
+        )
+        try await service.saveChores([chore], familyId: family.id)
+
+        let fixture = try await KidSessionFixture.make(kid: kid, service: service)
+        await fixture.session.submitChoreEvidence(chore: chore, photoData: Data([0x01, 0x02, 0x03]))
+
+        chore.rewardStars = 15
+        try await service.saveChores([chore], familyId: family.id)
+
+        let submissions = try await service.fetchSubmissions(familyId: family.id)
+        let storedSubmission = try #require(submissions.first)
+        #expect(storedSubmission.rewardStars == 13)
+        #expect(storedSubmission.bonusStars == 3)
+
+        try await service.updateSubmissionStatus(
+            familyId: family.id,
+            submissionId: storedSubmission.id,
+            status: .approved,
+            rejectionReason: nil,
+            giftCardFulfillment: nil
+        )
+
+        let updatedKid = try await service.fetchUserProfile(uid: kid.id)
+        #expect(updatedKid?.stars == 18)
+
+        let history = try await service.fetchHistory(familyId: family.id)
+        let historyEntry = try #require(history.first)
+        #expect(historyEntry.title == chore.name)
+        #expect(historyEntry.amount == 18)
         #expect(historyEntry.assignmentDueDate == dueDate)
     }
 

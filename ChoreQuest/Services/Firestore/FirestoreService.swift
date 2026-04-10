@@ -155,6 +155,7 @@ final class FirebaseFirestoreService: FirestoreService {
     private enum Collection {
         static let appConfig = "appConfig"
         static let users = "users"
+        static let accountRequests = "accountRequests"
         static let feedback = "feedback"
         static let families = "families"
         static let chores = "chores"
@@ -162,6 +163,7 @@ final class FirebaseFirestoreService: FirestoreService {
         static let invites = "invites"
         static let submissions = "submissions"
         static let submissionReviewRequests = "submissionReviewRequests"
+        static let walletRequests = "walletRequests"
         static let history = "history"
         static let wallet = "wallet"
         static let walletLedger = "walletLedger"
@@ -175,6 +177,31 @@ final class FirebaseFirestoreService: FirestoreService {
 #endif
 
     private enum SubmissionReviewRequestStatus: String {
+        case pending
+        case completed
+        case failed
+    }
+
+    private enum WalletRequestType: String {
+        case paymentMethodsSession
+        case paymentMethodSetupIntent
+        case topUpCheckoutSession
+        case adjustment
+    }
+
+    private enum WalletRequestStatus: String {
+        case pending
+        case completed
+        case failed
+    }
+
+    private enum AccountRequestAction: String {
+        case leaveFamily
+        case deleteAccount
+        case joinFamily
+    }
+
+    private enum AccountRequestStatus: String {
         case pending
         case completed
         case failed
@@ -252,6 +279,127 @@ final class FirebaseFirestoreService: FirestoreService {
                     domain: "FirebaseFirestoreService",
                     code: -1,
                     userInfo: [NSLocalizedDescriptionKey: "Submission review is still processing. Refresh and try again in a moment."]
+                )
+            }
+
+            try await Task.sleep(nanoseconds: sleepInterval)
+        }
+    }
+
+    private func makeWalletRequestData(
+        requesterUid: String,
+        parentUid: String,
+        requestType: WalletRequestType,
+        amountMinor: Int? = nil,
+        note: String? = nil
+    ) -> [String: Any] {
+        var data: [String: Any] = [
+            "requesterUid": requesterUid,
+            "parentUid": parentUid,
+            "requestType": requestType.rawValue,
+            "status": WalletRequestStatus.pending.rawValue,
+            "createdAt": FieldValue.serverTimestamp()
+        ]
+        if let amountMinor {
+            data["amountMinor"] = amountMinor
+        }
+        if let note, !note.isEmpty {
+            data["note"] = note
+        }
+        return data
+    }
+
+    private func waitForWalletRequestCompletion(
+        requestRef: DocumentReference,
+        timeoutNanoseconds: UInt64 = 45_000_000_000
+    ) async throws -> [String: Any] {
+        let sleepInterval: UInt64 = 250_000_000
+        let deadline = DispatchTime.now().uptimeNanoseconds + timeoutNanoseconds
+
+        while true {
+            let snapshot = try await requestRef.getDocument()
+            let data = snapshot.data() ?? [:]
+            let statusRaw = data["status"] as? String ?? WalletRequestStatus.pending.rawValue
+            switch WalletRequestStatus(rawValue: statusRaw) ?? .pending {
+            case .completed:
+                guard let result = data["result"] as? [String: Any] else {
+                    throw NSError(
+                        domain: "FirebaseFirestoreService",
+                        code: -1,
+                        userInfo: [NSLocalizedDescriptionKey: "Wallet request completed without a valid response."]
+                    )
+                }
+                return result
+            case .failed:
+                let message = (data["errorMessage"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                throw NSError(
+                    domain: "FirebaseFirestoreService",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: message?.isEmpty == false ? message! : "Unable to complete wallet request."]
+                )
+            case .pending:
+                break
+            }
+
+            if DispatchTime.now().uptimeNanoseconds >= deadline {
+                throw NSError(
+                    domain: "FirebaseFirestoreService",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "Wallet request is still processing. Refresh and try again in a moment."]
+                )
+            }
+
+            try await Task.sleep(nanoseconds: sleepInterval)
+        }
+    }
+
+    private func makeAccountRequestData(
+        requesterUid: String,
+        action: AccountRequestAction,
+        inviteCode: String? = nil
+    ) -> [String: Any] {
+        var data: [String: Any] = [
+            "requesterUid": requesterUid,
+            "action": action.rawValue,
+            "status": AccountRequestStatus.pending.rawValue,
+            "createdAt": FieldValue.serverTimestamp()
+        ]
+        if let inviteCode {
+            data["inviteCode"] = inviteCode
+        }
+        return data
+    }
+
+    private func waitForAccountRequestCompletion(
+        requestRef: DocumentReference,
+        timeoutNanoseconds: UInt64 = 45_000_000_000
+    ) async throws -> [String: Any] {
+        let sleepInterval: UInt64 = 250_000_000
+        let deadline = DispatchTime.now().uptimeNanoseconds + timeoutNanoseconds
+
+        while true {
+            let snapshot = try await requestRef.getDocument()
+            let data = snapshot.data() ?? [:]
+            let statusRaw = data["status"] as? String ?? AccountRequestStatus.pending.rawValue
+            switch AccountRequestStatus(rawValue: statusRaw) ?? .pending {
+            case .completed:
+                return (data["result"] as? [String: Any]) ?? [:]
+            case .failed:
+                let message = (data["errorMessage"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                throw NSError(
+                    domain: "FirebaseFirestoreService",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: message?.isEmpty == false ? message! : "Unable to complete account request."]
+                )
+            case .pending:
+                break
+            }
+
+            if DispatchTime.now().uptimeNanoseconds >= deadline {
+                throw NSError(
+                    domain: "FirebaseFirestoreService",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "Account request is still processing. Refresh and try again in a moment."]
                 )
             }
 
@@ -432,13 +580,30 @@ final class FirebaseFirestoreService: FirestoreService {
         let normalizedCode = code.uppercased()
 
 #if canImport(FirebaseFunctions)
-        let callable = functions.httpsCallable("joinFamilyWithInvite")
-        let result = try await callable.call([
-            "code": normalizedCode,
-        ])
+        let requesterUid = currentUid(fallback: profile.id)
+        guard !requesterUid.isEmpty else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Authentication is required to join a family."]
+            )
+        }
+
+        let requestRef = db.collection(Collection.users)
+            .document(requesterUid)
+            .collection(Collection.accountRequests)
+            .document()
+        try await requestRef.setData(
+            makeAccountRequestData(
+                requesterUid: requesterUid,
+                action: .joinFamily,
+                inviteCode: normalizedCode
+            ),
+            merge: false
+        )
+        let data = try await waitForAccountRequestCompletion(requestRef: requestRef)
 
         guard
-            let data = result.data as? [String: Any],
             let familyId = data["familyId"] as? String,
             let roleRaw = data["role"] as? String,
             let role = UserRole(rawValue: roleRaw)
@@ -725,9 +890,25 @@ final class FirebaseFirestoreService: FirestoreService {
     func leaveFamilyAndDeleteIfLastParent(user profile: UserProfile) async throws {
 #if canImport(FirebaseFunctions)
         guard let familyId = profile.familyId else { return }
-        let callable = functions.httpsCallable("leaveFamilyAndDeleteIfLastParent")
-        let result = try await callable.call([:])
-        let familyDeleted = (result.data as? [String: Any])?["familyDeleted"] as? Bool ?? false
+        let requesterUid = currentUid(fallback: "")
+        guard !requesterUid.isEmpty else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Authentication is required to leave the current family."]
+            )
+        }
+
+        let requestRef = db.collection(Collection.users)
+            .document(requesterUid)
+            .collection(Collection.accountRequests)
+            .document()
+        try await requestRef.setData(
+            makeAccountRequestData(requesterUid: requesterUid, action: .leaveFamily),
+            merge: false
+        )
+        let result = try await waitForAccountRequestCompletion(requestRef: requestRef)
+        let familyDeleted = result["familyDeleted"] as? Bool ?? false
         if familyDeleted {
             storedParentColorsRemoveFamily(familyId: familyId)
         } else if profile.role == .parent {
@@ -787,10 +968,27 @@ final class FirebaseFirestoreService: FirestoreService {
 
     func deleteAccountData(user profile: UserProfile) async throws {
 #if canImport(FirebaseFunctions)
+        let requesterUid = currentUid(fallback: "")
+        guard !requesterUid.isEmpty else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Authentication is required to delete the account."]
+            )
+        }
+
+        let requestRef = db.collection(Collection.users)
+            .document(requesterUid)
+            .collection(Collection.accountRequests)
+            .document()
+        try await requestRef.setData(
+            makeAccountRequestData(requesterUid: requesterUid, action: .deleteAccount),
+            merge: false
+        )
+        let result = try await waitForAccountRequestCompletion(requestRef: requestRef)
+
         if let familyId = profile.familyId, profile.role == .parent {
-            let callable = functions.httpsCallable("deleteAccountData")
-            let result = try await callable.call([:])
-            let familyDeleted = (result.data as? [String: Any])?["familyDeleted"] as? Bool ?? false
+            let familyDeleted = result["familyDeleted"] as? Bool ?? false
             if familyDeleted {
                 storedParentColorsRemoveFamily(familyId: familyId)
             } else {
@@ -798,9 +996,6 @@ final class FirebaseFirestoreService: FirestoreService {
             }
             return
         }
-
-        let callable = functions.httpsCallable("deleteAccountData")
-        _ = try await callable.call([:])
 #else
         guard let familyId = profile.familyId else {
             try await db.collection(Collection.users).document(profile.id).delete()
@@ -905,166 +1100,135 @@ final class FirebaseFirestoreService: FirestoreService {
     }
 
     func adjustFamilyWallet(familyId: String, amountMinor: Int, note: String?) async throws -> FamilyWallet {
-#if canImport(FirebaseFunctions)
-        let callable = functions.httpsCallable("adjustFamilyWallet")
-        var payload: [String: Any] = [
-            "familyId": familyId,
-            "amountMinor": amountMinor
-        ]
-        if let note, !note.isEmpty {
-            payload["note"] = note
+        let requesterUid = currentUid(fallback: "")
+        guard !requesterUid.isEmpty else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Authentication is required to manage the family wallet."]
+            )
         }
 
-        let result = try await callable.call(payload)
-        if let data = result.data as? [String: Any] {
-            return decodeFamilyWallet(data: data)
-        }
-        return try await fetchFamilyWalletSnapshot(familyId: familyId).wallet
-#else
-        throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to manage the family wallet."])
-#endif
+        let familyRef = db.collection(Collection.families).document(familyId)
+        let requestRef = familyRef.collection(Collection.walletRequests).document()
+        let data = makeWalletRequestData(
+            requesterUid: requesterUid,
+            parentUid: requesterUid,
+            requestType: .adjustment,
+            amountMinor: amountMinor,
+            note: note
+        )
+        try await requestRef.setData(data, merge: false)
+        let result = try await waitForWalletRequestCompletion(requestRef: requestRef)
+        return decodeFamilyWallet(data: result)
     }
 
     func createWalletPaymentMethodsSession(familyId: String, parentUid: String) async throws -> WalletPaymentMethodsSession {
-#if canImport(FirebaseFunctions)
-        let callable = functions.httpsCallable("createWalletPaymentMethodsSession")
-        firestoreWalletLogger.notice(
-            "Calling createWalletPaymentMethodsSession familySuffix=\(String(familyId.suffix(6)), privacy: .public) parentSuffix=\(String(parentUid.suffix(6)), privacy: .public)"
-        )
-        do {
-            let result = try await callable.call([
-                "familyId": familyId,
-                "parentUid": parentUid,
-            ])
-            guard let data = result.data as? [String: Any] else {
-                firestoreWalletLogger.error("Payment methods callable returned non-dictionary response")
-                throw NSError(
-                    domain: "FirebaseFirestoreService",
-                    code: -1,
-                    userInfo: [NSLocalizedDescriptionKey: "Invalid payment methods session response."]
-                )
-            }
-            firestoreWalletLogger.notice("Payment methods response keys=\(data.keys.sorted().joined(separator: ","), privacy: .public)")
-            guard
-                let publishableKey = data["publishableKey"] as? String,
-                let customerId = data["customerId"] as? String,
-                let customerSessionClientSecret = data["customerSessionClientSecret"] as? String
-            else {
-                firestoreWalletLogger.error("Payment methods response missing required fields")
-                throw NSError(
-                    domain: "FirebaseFirestoreService",
-                    code: -1,
-                    userInfo: [NSLocalizedDescriptionKey: "Payment methods session response was missing required fields."]
-                )
-            }
-            firestoreWalletLogger.notice(
-                "Payment methods session parsed successfully customerSuffix=\(String(customerId.suffix(6)), privacy: .public) hasCustomerSessionSecret=\(!customerSessionClientSecret.isEmpty) hasPublishableKey=\(!publishableKey.isEmpty)"
+        let requesterUid = currentUid(fallback: parentUid)
+        guard !requesterUid.isEmpty else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Authentication is required to manage payment methods."]
             )
-            return WalletPaymentMethodsSession(
-                publishableKey: publishableKey,
-                customerId: customerId,
-                customerSessionClientSecret: customerSessionClientSecret
-            )
-        } catch {
-            firestoreWalletLogger.error("Callable createWalletPaymentMethodsSession failed error=\(error.localizedDescription, privacy: .public)")
-            throw error
         }
-#else
-        throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to manage payment methods."])
-#endif
+
+        let familyRef = db.collection(Collection.families).document(familyId)
+        let requestRef = familyRef.collection(Collection.walletRequests).document()
+        let data = makeWalletRequestData(
+            requesterUid: requesterUid,
+            parentUid: parentUid,
+            requestType: .paymentMethodsSession
+        )
+        try await requestRef.setData(data, merge: false)
+        let result = try await waitForWalletRequestCompletion(requestRef: requestRef)
+        guard
+            let publishableKey = result["publishableKey"] as? String,
+            let customerId = result["customerId"] as? String,
+            let customerSessionClientSecret = result["customerSessionClientSecret"] as? String
+        else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Payment methods session response was missing required fields."]
+            )
+        }
+        return WalletPaymentMethodsSession(
+            publishableKey: publishableKey,
+            customerId: customerId,
+            customerSessionClientSecret: customerSessionClientSecret
+        )
     }
 
     func createWalletPaymentMethodSetupIntent(familyId: String, parentUid: String) async throws -> WalletPaymentMethodSetupIntentSession {
-#if canImport(FirebaseFunctions)
-        let callable = functions.httpsCallable("createWalletPaymentMethodSetupIntent")
-        firestoreWalletLogger.notice(
-            "Calling createWalletPaymentMethodSetupIntent familySuffix=\(String(familyId.suffix(6)), privacy: .public) parentSuffix=\(String(parentUid.suffix(6)), privacy: .public)"
-        )
-        do {
-            let result = try await callable.call([
-                "familyId": familyId,
-                "parentUid": parentUid,
-            ])
-            guard let data = result.data as? [String: Any] else {
-                firestoreWalletLogger.error("Setup intent callable returned non-dictionary response")
-                throw NSError(
-                    domain: "FirebaseFirestoreService",
-                    code: -1,
-                    userInfo: [NSLocalizedDescriptionKey: "Invalid setup intent response."]
-                )
-            }
-            firestoreWalletLogger.notice("Setup intent response keys=\(data.keys.sorted().joined(separator: ","), privacy: .public)")
-            guard let setupIntentClientSecret = data["setupIntentClientSecret"] as? String else {
-                firestoreWalletLogger.error("Setup intent response missing client secret")
-                throw NSError(
-                    domain: "FirebaseFirestoreService",
-                    code: -1,
-                    userInfo: [NSLocalizedDescriptionKey: "Invalid setup intent response."]
-                )
-            }
-            firestoreWalletLogger.notice("Setup intent parsed successfully hasClientSecret=\(!setupIntentClientSecret.isEmpty)")
-            return WalletPaymentMethodSetupIntentSession(setupIntentClientSecret: setupIntentClientSecret)
-        } catch {
-            firestoreWalletLogger.error("Callable createWalletPaymentMethodSetupIntent failed error=\(error.localizedDescription, privacy: .public)")
-            throw error
+        let requesterUid = currentUid(fallback: parentUid)
+        guard !requesterUid.isEmpty else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Authentication is required to add payment methods."]
+            )
         }
-#else
-        throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to create payment setup intents."])
-#endif
+
+        let familyRef = db.collection(Collection.families).document(familyId)
+        let requestRef = familyRef.collection(Collection.walletRequests).document()
+        let data = makeWalletRequestData(
+            requesterUid: requesterUid,
+            parentUid: parentUid,
+            requestType: .paymentMethodSetupIntent
+        )
+        try await requestRef.setData(data, merge: false)
+        let result = try await waitForWalletRequestCompletion(requestRef: requestRef)
+        guard let setupIntentClientSecret = result["setupIntentClientSecret"] as? String else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid setup intent response."]
+            )
+        }
+        return WalletPaymentMethodSetupIntentSession(setupIntentClientSecret: setupIntentClientSecret)
     }
 
     func createWalletTopUpCheckoutSession(familyId: String, parentUid: String, amountMinor: Int) async throws -> WalletTopUpCheckoutSession {
-#if canImport(FirebaseFunctions)
-        let callable = functions.httpsCallable("createWalletTopUpCheckoutSession")
-        firestoreWalletLogger.notice(
-            "Calling createWalletTopUpCheckoutSession familySuffix=\(String(familyId.suffix(6)), privacy: .public) parentSuffix=\(String(parentUid.suffix(6)), privacy: .public) amountMinor=\(amountMinor)"
-        )
-        do {
-            let result = try await callable.call([
-                "familyId": familyId,
-                "parentUid": parentUid,
-                "amountMinor": amountMinor,
-            ])
-            guard let data = result.data as? [String: Any] else {
-                firestoreWalletLogger.error("Callable returned non-dictionary response")
-                throw NSError(
-                    domain: "FirebaseFirestoreService",
-                    code: -1,
-                    userInfo: [NSLocalizedDescriptionKey: "Invalid wallet top-up session response."]
-                )
-            }
-            firestoreWalletLogger.notice("Callable response keys=\(data.keys.sorted().joined(separator: ","), privacy: .public)")
-            guard
-                let publishableKey = data["publishableKey"] as? String,
-                let paymentIntentClientSecret = data["paymentIntentClientSecret"] as? String,
-                let customerId = data["customerId"] as? String,
-                let customerSessionClientSecret = data["customerSessionClientSecret"] as? String,
-                let topUpId = data["topUpId"] as? String
-            else {
-                firestoreWalletLogger.error("Callable response missing required wallet top-up fields")
-                throw NSError(
-                    domain: "FirebaseFirestoreService",
-                    code: -1,
-                    userInfo: [NSLocalizedDescriptionKey: "Wallet top-up session response was missing required fields."]
-                )
-            }
-            firestoreWalletLogger.notice(
-                "Callable parsed successfully topUpId=\(topUpId, privacy: .public) customerSuffix=\(String(customerId.suffix(6)), privacy: .public) hasPISecret=\(!paymentIntentClientSecret.isEmpty) hasCustomerSessionSecret=\(!customerSessionClientSecret.isEmpty) hasPublishableKey=\(!publishableKey.isEmpty)"
+        let requesterUid = currentUid(fallback: parentUid)
+        guard !requesterUid.isEmpty else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Authentication is required to fund the family wallet."]
             )
-            return WalletTopUpCheckoutSession(
-                publishableKey: publishableKey,
-                paymentIntentClientSecret: paymentIntentClientSecret,
-                customerId: customerId,
-                customerSessionClientSecret: customerSessionClientSecret,
-                topUpId: topUpId
-            )
-        } catch {
-            firestoreWalletLogger.error("Callable createWalletTopUpCheckoutSession failed error=\(error.localizedDescription, privacy: .public)")
-            throw error
         }
-#else
-        throw NSError(domain: "FirebaseFirestoreService", code: -1, userInfo: [NSLocalizedDescriptionKey: "FirebaseFunctions is not available. Add FirebaseFunctions to the project to fund the family wallet."])
-#endif
+
+        let familyRef = db.collection(Collection.families).document(familyId)
+        let requestRef = familyRef.collection(Collection.walletRequests).document()
+        let data = makeWalletRequestData(
+            requesterUid: requesterUid,
+            parentUid: parentUid,
+            requestType: .topUpCheckoutSession,
+            amountMinor: amountMinor
+        )
+        try await requestRef.setData(data, merge: false)
+        let result = try await waitForWalletRequestCompletion(requestRef: requestRef)
+        guard
+            let publishableKey = result["publishableKey"] as? String,
+            let paymentIntentClientSecret = result["paymentIntentClientSecret"] as? String,
+            let customerId = result["customerId"] as? String,
+            let customerSessionClientSecret = result["customerSessionClientSecret"] as? String,
+            let topUpId = result["topUpId"] as? String
+        else {
+            throw NSError(
+                domain: "FirebaseFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Wallet top-up session response was missing required fields."]
+            )
+        }
+        return WalletTopUpCheckoutSession(
+            publishableKey: publishableKey,
+            paymentIntentClientSecret: paymentIntentClientSecret,
+            customerId: customerId,
+            customerSessionClientSecret: customerSessionClientSecret,
+            topUpId: topUpId
+        )
     }
 
     func saveKids(_ kids: [Kid], familyId: String) async throws {
@@ -3202,10 +3366,30 @@ final class MockFirestoreService: FirestoreService {
         var entryIcon: String?
         var entryNote = rejectionReason
         var assignmentDueDate = submission.assignmentDueDate
+        let currentChore = submission.choreId.flatMap { choreId in
+            snapshot?.chores.first(where: { $0.id == choreId })
+        }
+        let currentReward = submission.rewardId.flatMap { rewardId in
+            snapshot?.rewards.first(where: { $0.id == rewardId })
+        }
+        let earnedBonusStars = max(0, submission.bonusStars ?? 0)
+        let fallbackSubmissionRewardStars = max(0, submission.rewardStars ?? 0)
+        let fallbackBaseRewardStars = max(
+            0,
+            submission.baseRewardStars ?? (fallbackSubmissionRewardStars - earnedBonusStars)
+        )
+        let resolvedChoreName = currentChore?.name ?? submission.choreName ?? "Chore"
+        let resolvedChoreRewardStars = (currentChore?.rewardStars ?? fallbackBaseRewardStars) + earnedBonusStars
+        let resolvedRewardName = currentReward?.name ?? submission.rewardName ?? submission.giftCardConfig?.brandName ?? "Reward"
+        let resolvedRewardKind = currentReward?.kind ?? submission.rewardKind ?? .standard
+        let resolvedRewardCost = max(0, currentReward?.cost ?? submission.rewardCost ?? 0)
+        let resolvedGiftCardConfig = resolvedRewardKind == .giftCard
+            ? (currentReward?.giftCardConfig ?? submission.giftCardConfig)
+            : nil
 
         switch submission.type {
         case .chore:
-            let stars = submission.rewardStars ?? 0
+            let stars = resolvedChoreRewardStars
             if status == .approved {
                 if let choreId = submission.choreId {
                     assignmentDueDate = advanceStoredApprovedChore(
@@ -3217,31 +3401,19 @@ final class MockFirestoreService: FirestoreService {
                 }
                 amount = try await updateKidStars(kidId: submission.kidUid, delta: stars, familyId: familyId)
             }
-            if let choreId = submission.choreId,
-               let choreIcon = snapshot?.chores.first(where: { $0.id == choreId })?.icon {
-                entryIcon = choreIcon
-            } else if let choreName = submission.choreName,
-                      let choreIcon = snapshot?.chores.first(where: { $0.name == choreName })?.icon {
-                entryIcon = choreIcon
-            }
+            entryIcon = currentChore?.icon
             if status == .approved {
                 entryNote = "Approved"
             }
         case .reward:
-            let cost = submission.rewardCost ?? 0
-            if let rewardId = submission.rewardId,
-               let rewardIcon = snapshot?.rewards.first(where: { $0.id == rewardId })?.icon {
-                entryIcon = rewardIcon
-            } else if let rewardName = submission.rewardName,
-                      let rewardIcon = snapshot?.rewards.first(where: { $0.name == rewardName })?.icon {
-                entryIcon = rewardIcon
-            }
+            let cost = resolvedRewardCost
+            entryIcon = currentReward?.icon
 
-            if status == .approved && submission.isGiftCardReward {
-                guard let giftCardConfig = submission.giftCardConfig else {
+            if status == .approved && resolvedRewardKind == .giftCard {
+                guard let giftCardConfig = resolvedGiftCardConfig else {
                     throw NSError(domain: "MockFirestoreService", code: 422, userInfo: [NSLocalizedDescriptionKey: "Gift card configuration missing from submission."])
                 }
-                let rewardName = submission.rewardName ?? giftCardConfig.brandName
+                let rewardName = resolvedRewardName
                 let faceValueMinor = giftCardConfig.displayValueMinor
                 let serviceFeeMinor = giftCardConfig.serviceFeeMinor
                 let walletChargeMinor = giftCardConfig.walletChargeMinor
@@ -3418,7 +3590,7 @@ final class MockFirestoreService: FirestoreService {
         let entry = HistoryEntry(
             type: submission.type == .chore ? .choreCompleted : .rewardRedeemed,
             kidId: submission.kidUid,
-            title: submission.displayTitle,
+            title: submission.type == .chore ? resolvedChoreName : resolvedRewardName,
             icon: entryIcon,
             amount: amount,
             timestamp: now,

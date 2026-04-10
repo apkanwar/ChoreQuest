@@ -52,7 +52,7 @@ struct KidsStats: View {
                             Text("\(currentKidStars)")
                                 .monospacedDigit()
                         }
-                        .foregroundStyle(Color.yellow)
+                        .foregroundStyle(Color(red: 1, green: 0.7529411765, blue: 0)) //#FFC000
                     }
                     .accessibilityLabel("Stars \(currentKidStars)")
                 }
@@ -77,7 +77,7 @@ struct KidsStats: View {
 
     private var sortedLeaderboardItems: [LeaderboardItem] {
         let items: [LeaderboardItem] = familyVM.kids.map { kid in
-            return LeaderboardItem(name: kid.name, current: kid.stars, lifetime: kid.lifetimeStars, color: .accentColor)
+            return LeaderboardItem(name: kid.name, current: kid.stars, lifetime: kid.lifetimeStars, color: kid.color)
         }
         switch leaderboardFilter {
         case .current:
@@ -115,14 +115,14 @@ struct KidsStats: View {
                                 VStack(alignment: .leading) {
                                     Text(item.name).font(.headline)
                                     HStack(spacing: 8) {
-                                        Label("\(item.current)", systemImage: "star.fill").foregroundStyle(.yellow)
+                                        Label("\(item.current)", systemImage: "star.fill").foregroundStyle(.black)
                                         Text("•").foregroundStyle(.secondary)
                                         Text("Lifetime: \(item.lifetime)").font(.caption).foregroundStyle(.secondary)
                                     }
                                 }
                                 Spacer()
                             }
-                            .appRowBackground()
+                            .appRowBackground(color: item.color.opacity(0.18))
                         }
                     }
                 }
@@ -339,4 +339,3 @@ struct KidsStats: View {
         .environmentObject(rewardsVM)
 }
 #endif
-

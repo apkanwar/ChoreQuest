@@ -39,6 +39,8 @@ struct ChoreRow: View {
 
                 rewardLine
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)
 
             Spacer()
 
@@ -87,28 +89,29 @@ struct ChoreRow: View {
         let assignee = assignees.isEmpty ? "N/A" : assignees.joined(separator: ", ")
         let dateText = chore.dueDate.formatted(.dateTime.month(.abbreviated).day())
 
-        return HStack(spacing: 10) {
+        return VStack(alignment: .leading, spacing: 4) {
             Label(assignee, systemImage: "person")
-            Divider().frame(height: 12)
-            Label(dateText, systemImage: "calendar")
-            if chore.paused {
-                Divider().frame(height: 12)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Label(dateText, systemImage: "calendar")
+                if chore.paused {
 #if os(iOS)
-                if UIDevice.current.userInterfaceIdiom == .pad {
-                    Label("Paused", systemImage: "pause.circle")
-                } else {
-                    Label("Paused", systemImage: "pause.circle")
-                        .labelStyle(.iconOnly)
-                        .accessibilityLabel("Paused")
-                }
+                    if UIDevice.current.userInterfaceIdiom == .pad {
+                        Label("Paused", systemImage: "pause.circle")
+                    } else {
+                        Label("Paused", systemImage: "pause.circle")
+                            .labelStyle(.iconOnly)
+                            .accessibilityLabel("Paused")
+                    }
 #else
-                Label("Paused", systemImage: "pause.circle")
+                    Label("Paused", systemImage: "pause.circle")
 #endif
+                }
             }
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
-        .lineLimit(1)
     }
 
     private var rewardLine: some View {

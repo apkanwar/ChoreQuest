@@ -38,19 +38,19 @@ struct KidChoresView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        // TODO: Show stars wallet
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "star.circle.fill")
-                                .imageScale(.large)
-                            Text("\(currentKidStars)")
-                                .monospacedDigit()
-                        }
-                        .foregroundStyle(Color.yellow)
+                Button {
+                    // TODO: Show stars wallet
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "star.circle.fill")
+                            .imageScale(.large)
+                        Text("\(currentKidStars)")
+                            .monospacedDigit()
                     }
-                    .accessibilityLabel("Stars \(currentKidStars)")
+                    .foregroundStyle(Color(red: 1, green: 0.7529411765, blue: 0)) //#FFC000
                 }
+                .accessibilityLabel("Stars \(currentKidStars)")
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { isPresentingFeedback = true } label: {
                     Image(systemName: "bubble.left")

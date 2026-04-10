@@ -45,7 +45,7 @@ private extension LeaderboardCard {
                     Label("\(item.current)", systemImage: "star.fill")
                         .labelStyle(.titleAndIcon)
                         .font(.caption)
-                        .foregroundStyle(.yellow)
+                        .foregroundStyle(.primary)
                     Text("•")
                         .foregroundStyle(.secondary)
                     Text("Lifetime: \(item.lifetime)")
@@ -55,7 +55,7 @@ private extension LeaderboardCard {
             }
             Spacer()
         }
-        .appRowBackground()
+        .appRowBackground(color: item.color.opacity(0.18))
     }
 
     func rankBadge(for index: Int) -> some View {

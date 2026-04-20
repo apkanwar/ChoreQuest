@@ -41,6 +41,20 @@ final class AppSessionViewModel: ObservableObject {
         case kid(UserProfile)
     }
 
+    enum OverdueProcessingScope: Equatable {
+        case family
+        case kid(String)
+
+        func includes(_ kidId: String) -> Bool {
+            switch self {
+            case .family:
+                return true
+            case let .kid(targetKidId):
+                return kidId == targetKidId
+            }
+        }
+    }
+
     @Published private(set) var state: FlowState = .loading
     @Published private(set) var isProcessing = false
     @Published private(set) var profile: UserProfile?
@@ -393,9 +407,45 @@ final class AppSessionViewModel: ObservableObject {
 
     /// Force-refresh family snapshot from the server and update local view models.
     /// Use this when you need the latest stars/chores/rewards immediately.
-    func refreshFamilyFromServer() async {
-        guard let familyId = self.profile?.familyId else { return }
-        await loadFamilyData(familyId: familyId)
+    @discardableResult
+    func refreshFamilyFromServer(preserveCurrentStateOnFailure: Bool = false) async -> Bool {
+        guard let familyId = self.profile?.familyId else { return false }
+        return await loadFamilyData(
+            familyId: familyId,
+            preserveCurrentStateOnFailure: preserveCurrentStateOnFailure
+        )
+    }
+
+    func refreshKidLoginStreakIfNeeded(referenceDate: Date = Date()) async {
+        guard var profile = self.profile, profile.role == .kid else { return }
+
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: referenceDate)
+
+        if let lastActiveDay = profile.lastActiveDay,
+           let loginStreak = profile.loginStreak,
+           loginStreak > 0 {
+            let normalizedLastActiveDay = calendar.startOfDay(for: lastActiveDay)
+            if normalizedLastActiveDay > today {
+                return
+            }
+            if calendar.isDate(normalizedLastActiveDay, inSameDayAs: today) {
+                return
+            }
+
+            let elapsedDays = calendar.dateComponents([.day], from: normalizedLastActiveDay, to: today).day ?? 0
+            profile.loginStreak = elapsedDays == 1 ? loginStreak + 1 : 1
+            profile.lastActiveDay = today
+        } else {
+            profile.loginStreak = 1
+            profile.lastActiveDay = today
+        }
+
+        do {
+            try await persistProfile(profile)
+        } catch {
+            handle(error)
+        }
     }
 
     func signOut() {
@@ -524,49 +574,60 @@ final class AppSessionViewModel: ObservableObject {
         await setProcessing(false)
     }
 
-    func submitChoreEvidence(chore: Chore, photoData: Data) async {
-        guard let profile = self.profile, let familyId = profile.familyId else { return }
+    @discardableResult
+    func submitChoreEvidence(chore: Chore, photoData: Data) async -> Bool {
+        guard let profile = self.profile, let familyId = profile.familyId else { return false }
         await setProcessing(true)
+        var didSubmit = false
         do {
             let submittedAt = Date()
-            let assignmentDueDate = chore.dueDate(for: profile.id)
+            let preparedSubmission = try await prepareChoreForSubmission(
+                chore: chore,
+                kidId: profile.id,
+                submittedAt: submittedAt
+            )
             let bonusValues = try await fetchBonusValues()
-            let baseRewardStars = chore.rewardStars
-            let bonusStars = assignmentDueDate.map {
-                bonusValues.bonusStars(
-                    for: chore.frequency,
-                    dueDate: $0,
-                    submissionDate: submittedAt
-                )
-            } ?? 0
+            let baseRewardStars = preparedSubmission.chore.rewardStars
+            let bonusStars = bonusValues.bonusStars(
+                for: preparedSubmission.chore.frequency,
+                dueDate: preparedSubmission.dueDate,
+                submissionDate: submittedAt
+            )
             let submissionId = UUID()
             let fileName = "evidence-\(submissionId.uuidString).jpg"
             let storagePath = "families/\(familyId)/submissions/\(submissionId.uuidString)/\(fileName)"
             let downloadURL = try await storageService.upload(data: photoData, to: storagePath, contentType: "image/jpeg")
 
-            let submission = Submission(
-                id: submissionId,
-                type: .chore,
-                kidUid: profile.id,
-                createdAt: submittedAt,
-                choreId: chore.id,
-                choreName: chore.name,
-                assignmentDueDate: assignmentDueDate,
-                baseRewardStars: baseRewardStars,
-                bonusStars: bonusStars,
-                rewardStars: baseRewardStars + bonusStars,
-                storagePath: storagePath,
-                photoURL: downloadURL.absoluteString
-            )
-            try await firestoreService.createSubmission(submission, familyId: familyId)
+            do {
+                let submission = Submission(
+                    id: submissionId,
+                    type: .chore,
+                    kidUid: profile.id,
+                    createdAt: submittedAt,
+                    choreId: preparedSubmission.chore.id,
+                    choreName: preparedSubmission.chore.name,
+                    assignmentDueDate: preparedSubmission.dueDate,
+                    baseRewardStars: baseRewardStars,
+                    bonusStars: bonusStars,
+                    rewardStars: baseRewardStars + bonusStars,
+                    storagePath: storagePath,
+                    photoURL: downloadURL.absoluteString
+                )
+                try await firestoreService.createSubmission(submission, familyId: familyId)
+            } catch {
+                try? await storageService.delete(path: storagePath)
+                throw error
+            }
 
             await MainActor.run {
-                self.infoMessage = "Submitted \(chore.name) for approval"
+                self.infoMessage = "Submitted \(preparedSubmission.chore.name) for approval"
             }
+            didSubmit = true
         } catch {
             handle(error)
         }
         await setProcessing(false)
+        return didSubmit
     }
 
     func submitFeedback(message: String) async throws {
@@ -707,6 +768,36 @@ final class AppSessionViewModel: ObservableObject {
     func fetchSubmissions() async -> [Submission] {
         guard let familyId = self.profile?.familyId else { return [] }
         do { return try await firestoreService.fetchSubmissions(familyId: familyId) } catch { handle(error); return [] }
+    }
+
+    func refreshKidPendingChoreIDs(previousPendingChoreIDs: Set<UUID>) async -> Set<UUID> {
+        guard let profile = self.profile,
+              profile.role == .kid,
+              let familyId = profile.familyId else {
+            return previousPendingChoreIDs
+        }
+
+        let submissions: [Submission]
+        do {
+            submissions = try await firestoreService.fetchSubmissions(familyId: familyId)
+        } catch {
+            handle(error)
+            return previousPendingChoreIDs
+        }
+
+        let currentPendingChoreIDs = Set(
+            submissions
+                .filter { $0.type == .chore && $0.kidUid == profile.id && $0.status == .pending }
+                .compactMap(\.choreId)
+        )
+
+        let disappearedPendingChoreIDs = previousPendingChoreIDs.subtracting(currentPendingChoreIDs)
+        guard !disappearedPendingChoreIDs.isEmpty else {
+            return currentPendingChoreIDs
+        }
+
+        let didRefreshFamily = await refreshFamilyFromServer(preserveCurrentStateOnFailure: true)
+        return didRefreshFamily ? currentPendingChoreIDs : previousPendingChoreIDs
     }
 
     func fetchPredefinedChores(forceRefresh: Bool = false) async -> [PredefinedChoreTemplate] {
@@ -1178,14 +1269,19 @@ private extension AppSessionViewModel {
                         return
                     }
 
-                    switch existingProfile.role {
+                    if existingProfile.role == .kid {
+                        await refreshKidLoginStreakIfNeeded()
+                    }
+
+                    let resolvedProfile = self.profile ?? existingProfile
+                    switch resolvedProfile.role {
                     case .parent:
-                        state = .parent(existingProfile)
+                        state = .parent(resolvedProfile)
                         scheduleParentConfigPreloadIfNeeded()
                     case .kid:
-                        state = .kid(existingProfile)
+                        state = .kid(resolvedProfile)
                     case .none:
-                        state = .choosingRole(existingProfile)
+                        state = .choosingRole(resolvedProfile)
                     }
                     switch state {
                     case .parent(_), .kid(_):
@@ -1206,7 +1302,12 @@ private extension AppSessionViewModel {
         }
     }
 
-    func loadFamilyData(familyId: String) async {
+    @discardableResult
+    func loadFamilyData(
+        familyId: String,
+        preserveCurrentStateOnFailure: Bool = false
+    ) async -> Bool {
+        let previousSyncSuspended = self.isSyncSuspended
         self.isSyncSuspended = true
         do {
             let snapshot = try await firestoreService.fetchFamilySnapshot(familyId: familyId)
@@ -1250,18 +1351,24 @@ private extension AppSessionViewModel {
                     }
                 }
                 self.isSyncSuspended = false
-                if self.shouldProcessOverdueChoresAutomatically {
-                    Task { await self.processOverdueChores() }
-                }
             }
+            if self.shouldProcessOverdueChoresAutomatically {
+                await self.processOverdueChores()
+            }
+            return true
         } catch {
             handle(error)
             await MainActor.run {
-                self.currentFamily = nil
-                self.clearFamilyData()
-                // Keep sync suspended after a failed load to avoid pushing empty arrays and deleting server data.
-                self.isSyncSuspended = true
+                if preserveCurrentStateOnFailure {
+                    self.isSyncSuspended = previousSyncSuspended
+                } else {
+                    self.currentFamily = nil
+                    self.clearFamilyData()
+                    // Keep sync suspended after a failed load to avoid pushing empty arrays and deleting server data.
+                    self.isSyncSuspended = true
+                }
             }
+            return false
         }
     }
 
@@ -1449,20 +1556,22 @@ private extension AppSessionViewModel {
     }
 
     func processOverdueChores() async {
-        // Only parents should process overdue chores to avoid double-processing from kid devices.
-        guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else { return }
+        guard let profile = self.profile,
+              let familyId = profile.familyId,
+              let processingScope = overdueProcessingScope(for: profile) else { return }
         if isProcessingOverdue { return }
         isProcessingOverdue = true
         defer { isProcessingOverdue = false }
 
         // Work with a snapshot to avoid mutating while iterating
         let chores = self.choresViewModel.chores
-        let today = Calendar.current.startOfDay(for: Date())
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
 
         for chore in chores {
             if chore.paused { continue }
             let overdueAssignees = chore.assignees.filter {
-                Calendar.current.startOfDay(for: $0.dueDate) < today
+                processingScope.includes($0.userId) && calendar.startOfDay(for: $0.dueDate) < today
             }
             guard !overdueAssignees.isEmpty else { continue }
 
@@ -1518,6 +1627,55 @@ private extension AppSessionViewModel {
                 await MainActor.run { self.choresViewModel.update(updated) }
             }
         }
+    }
+
+    private func overdueProcessingScope(for profile: UserProfile) -> OverdueProcessingScope? {
+        switch profile.role {
+        case .parent:
+            return .family
+        case .kid:
+            return .kid(profile.id)
+        case .none:
+            return nil
+        }
+    }
+
+    private func prepareChoreForSubmission(
+        chore: Chore,
+        kidId: String,
+        submittedAt: Date
+    ) async throws -> (chore: Chore, dueDate: Date) {
+        let originalDueDate = chore.dueDate(for: kidId)
+        guard await refreshFamilyFromServer(preserveCurrentStateOnFailure: true) else {
+            throw NSError(
+                domain: "AppSessionViewModel",
+                code: 503,
+                userInfo: [NSLocalizedDescriptionKey: ChoreSubmissionMessages.refreshFailed]
+            )
+        }
+        if !shouldProcessOverdueChoresAutomatically {
+            await processOverdueChores()
+        }
+
+        guard let refreshedChore = choresViewModel.chores.first(where: { $0.id == chore.id }),
+              let refreshedDueDate = refreshedChore.dueDate(for: kidId) else {
+            throw NSError(
+                domain: "AppSessionViewModel",
+                code: 409,
+                userInfo: [NSLocalizedDescriptionKey: ChoreSubmissionMessages.noLongerAssigned]
+            )
+        }
+
+        guard originalDueDate == refreshedDueDate,
+              refreshedChore.isSubmissionOpen(for: refreshedDueDate, on: submittedAt) else {
+            throw NSError(
+                domain: "AppSessionViewModel",
+                code: 409,
+                userInfo: [NSLocalizedDescriptionKey: ChoreSubmissionMessages.overdueMoved]
+            )
+        }
+
+        return (refreshedChore, refreshedDueDate)
     }
 
 }

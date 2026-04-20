@@ -68,6 +68,54 @@ private func replacingDueDate(
     }
 }
 
+private func choreSubmissionConflictError(domain: String, message: String) -> NSError {
+    NSError(
+        domain: domain,
+        code: 409,
+        userInfo: [NSLocalizedDescriptionKey: message]
+    )
+}
+
+private func validateChoreSubmission(
+    _ submission: Submission,
+    currentChore: Chore?,
+    existingSubmissions: [Submission],
+    domain: String
+) throws {
+    guard submission.type == .chore else { return }
+
+    guard let choreId = submission.choreId,
+          !submission.kidUid.isEmpty else {
+        throw choreSubmissionConflictError(domain: domain, message: ChoreSubmissionMessages.noLongerAssigned)
+    }
+
+    let duplicatePendingSubmissionExists = existingSubmissions.contains {
+        $0.id != submission.id &&
+        $0.type == .chore &&
+        $0.status == .pending &&
+        $0.kidUid == submission.kidUid &&
+        $0.choreId == choreId
+    }
+    guard !duplicatePendingSubmissionExists else {
+        throw choreSubmissionConflictError(domain: domain, message: ChoreSubmissionMessages.duplicatePending)
+    }
+
+    guard let currentChore,
+          currentChore.isAssigned(to: submission.kidUid),
+          let currentDueDate = currentChore.dueDate(for: submission.kidUid) else {
+        throw choreSubmissionConflictError(domain: domain, message: ChoreSubmissionMessages.noLongerAssigned)
+    }
+
+    guard let submittedDueDate = submission.assignmentDueDate,
+          submittedDueDate == currentDueDate else {
+        throw choreSubmissionConflictError(domain: domain, message: ChoreSubmissionMessages.overdueMoved)
+    }
+
+    guard currentChore.isSubmissionOpen(for: currentDueDate, on: submission.createdAt) else {
+        throw choreSubmissionConflictError(domain: domain, message: ChoreSubmissionMessages.overdueMoved)
+    }
+}
+
 protocol FirestoreService {
     func fetchUserProfile(uid: String) async throws -> UserProfile?
     func saveUserProfile(_ profile: UserProfile) async throws
@@ -463,6 +511,18 @@ final class FirebaseFirestoreService: FirestoreService {
             data["lifetimeStars"] = FieldValue.delete()
         } else if let lifetimeStars = profile.lifetimeStars {
             data["lifetimeStars"] = lifetimeStars
+        }
+
+        if profile.role == .parent {
+            data["loginStreak"] = FieldValue.delete()
+            data["lastActiveDay"] = FieldValue.delete()
+        } else {
+            if let loginStreak = profile.loginStreak {
+                data["loginStreak"] = loginStreak
+            }
+            if let lastActiveDay = profile.lastActiveDay {
+                data["lastActiveDay"] = Timestamp(date: lastActiveDay)
+            }
         }
 
         if profile.createdAt == nil {
@@ -1345,6 +1405,29 @@ final class FirebaseFirestoreService: FirestoreService {
     func createSubmission(_ submission: Submission, familyId: String) async throws {
         let familyRef = db.collection(Collection.families).document(familyId)
         let ref = familyRef.collection(Collection.submissions).document(submission.id.uuidString)
+        let currentChore: Chore?
+        let existingSubmissions: [Submission]
+
+        if submission.type == .chore, let choreId = submission.choreId {
+            let choreRef = familyRef.collection(Collection.chores).document(choreId.uuidString)
+            let choreSnap = try await choreRef.getDocument()
+            if let choreData = choreSnap.data() {
+                currentChore = try decodeChore(id: choreId.uuidString, data: choreData)
+            } else {
+                currentChore = nil
+            }
+            existingSubmissions = try await fetchSubmissions(familyId: familyId)
+        } else {
+            currentChore = nil
+            existingSubmissions = []
+        }
+
+        try validateChoreSubmission(
+            submission,
+            currentChore: currentChore,
+            existingSubmissions: existingSubmissions,
+            domain: "FirebaseFirestoreService"
+        )
 
         var data: [String: Any] = [
             "type": submission.type.rawValue,
@@ -1860,6 +1943,8 @@ final class FirebaseFirestoreService: FirestoreService {
         let colorHex = data["colorHex"] as? String
         let stars = data["stars"] as? Int
         let lifetimeStars = data["lifetimeStars"] as? Int
+        let loginStreak = data["loginStreak"] as? Int
+        let lastActiveDay = (data["lastActiveDay"] as? Timestamp)?.dateValue()
         let createdAt = (data["createdAt"] as? Timestamp)?.dateValue()
         let role = roleRaw.flatMap(UserRole.init(rawValue:))
         return UserProfile(
@@ -1871,6 +1956,8 @@ final class FirebaseFirestoreService: FirestoreService {
             colorHex: colorHex,
             stars: stars,
             lifetimeStars: lifetimeStars,
+            loginStreak: loginStreak,
+            lastActiveDay: lastActiveDay,
             createdAt: createdAt
         )
     }
@@ -2387,6 +2474,7 @@ final class MockFirestoreService: FirestoreService {
     private var mockPredefinedChoreFetchCount = 0
     private var mockBonusValuesFetchCount = 0
     private var mockGiftCardCatalogFetchCount = 0
+    private var mockFamilySnapshotFetchErrorMessage: String?
     private var mockBonusValuesFetchErrorMessage: String?
     private var mockGiftBitAvailableFundsMinorByCurrency: [String: Int] = [GiftCardCatalog.defaultCurrencyCode: 0]
     private var mockGiftBitPendingFundsMinorByCurrency: [String: Int] = [GiftCardCatalog.defaultCurrencyCode: 0]
@@ -2416,6 +2504,7 @@ final class MockFirestoreService: FirestoreService {
         mockPredefinedChoreFetchCount = 0
         mockBonusValuesFetchCount = 0
         mockGiftCardCatalogFetchCount = 0
+        mockFamilySnapshotFetchErrorMessage = nil
         mockBonusValuesFetchErrorMessage = nil
         mockGiftBitAvailableFundsMinorByCurrency = [GiftCardCatalog.defaultCurrencyCode: 0]
         mockGiftBitPendingFundsMinorByCurrency = [GiftCardCatalog.defaultCurrencyCode: 0]
@@ -2460,6 +2549,10 @@ final class MockFirestoreService: FirestoreService {
         mockBonusValuesFetchErrorMessage = nil
     }
 
+    func configureMockFamilySnapshotFetchError(_ message: String?) {
+        mockFamilySnapshotFetchErrorMessage = message
+    }
+
     func configureMockBonusValuesFetchError(_ message: String?) {
         mockBonusValuesFetchErrorMessage = message
     }
@@ -2497,9 +2590,13 @@ final class MockFirestoreService: FirestoreService {
             if updated.colorHex == nil { updated.colorHex = existing.colorHex }
             if updated.stars == nil { updated.stars = existing.stars }
             if updated.lifetimeStars == nil { updated.lifetimeStars = existing.lifetimeStars }
+            if updated.loginStreak == nil { updated.loginStreak = existing.loginStreak }
+            if updated.lastActiveDay == nil { updated.lastActiveDay = existing.lastActiveDay }
         }
         if updated.role == .parent {
             updated.lifetimeStars = nil
+            updated.loginStreak = nil
+            updated.lastActiveDay = nil
         }
         storedProfiles[profile.id] = updated
     }
@@ -2691,6 +2788,13 @@ final class MockFirestoreService: FirestoreService {
     }
 
     func fetchFamilySnapshot(familyId: String) async throws -> FamilyDataSnapshot {
+        if let mockFamilySnapshotFetchErrorMessage {
+            throw NSError(
+                domain: "MockFirestoreService",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: mockFamilySnapshotFetchErrorMessage]
+            )
+        }
         guard let family = storedFamilies[familyId] else {
             throw NSError(domain: "MockFirestoreService", code: 404, userInfo: [NSLocalizedDescriptionKey: "Family not found."])
         }
@@ -3148,9 +3252,21 @@ final class MockFirestoreService: FirestoreService {
     }
 
     func createSubmission(_ submission: Submission, familyId: String) async throws {
-        var list = storedSubmissionsByFamily[familyId] ?? []
-        list.append(submission)
-        storedSubmissionsByFamily[familyId] = list
+        let list = storedSubmissionsByFamily[familyId] ?? []
+        let currentChore = submission.choreId.flatMap { choreId in
+            storedFamilyData[familyId]?.chores.first(where: { $0.id == choreId })
+        }
+
+        try validateChoreSubmission(
+            submission,
+            currentChore: currentChore,
+            existingSubmissions: list,
+            domain: "MockFirestoreService"
+        )
+
+        var updatedList = list
+        updatedList.append(submission)
+        storedSubmissionsByFamily[familyId] = updatedList
     }
 
     func addHistoryEntry(_ entry: HistoryEntry, familyId: String) async throws {

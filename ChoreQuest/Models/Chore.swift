@@ -95,6 +95,13 @@ struct ChoreBonusValues: Hashable, Codable {
     }
 }
 
+enum ChoreSubmissionMessages {
+    static let noLongerAssigned = "This chore is no longer assigned to you."
+    static let overdueMoved = "This chore is overdue and has moved to its next date."
+    static let duplicatePending = "You already submitted this chore for approval."
+    static let refreshFailed = "Unable to refresh chores. Please try again."
+}
+
 // MARK: - Core Model
 struct Chore: Identifiable, Hashable, Codable {
     let id: UUID
@@ -231,6 +238,40 @@ struct Chore: Identifiable, Hashable, Codable {
             ordered.append(assignee)
         }
         return ordered
+    }
+}
+
+extension Chore {
+    func isSubmissionOpen(
+        for dueDate: Date,
+        on date: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Bool {
+        if paused { return false }
+
+        let today = calendar.startOfDay(for: date)
+        let dueDay = calendar.startOfDay(for: dueDate)
+        switch frequency {
+        case .once:
+            return today <= dueDay
+        case .daily:
+            return calendar.isDate(dueDay, inSameDayAs: today)
+        case .weekly:
+            let choreWeekStart = Self.startOfWeekSunday(for: dueDay, calendar: calendar)
+            let todayWeekStart = Self.startOfWeekSunday(for: today, calendar: calendar)
+            return choreWeekStart == todayWeekStart && today <= dueDay
+        case .monthly:
+            let choreComps = calendar.dateComponents([.year, .month], from: dueDay)
+            let todayComps = calendar.dateComponents([.year, .month], from: today)
+            return choreComps.year == todayComps.year && choreComps.month == todayComps.month && today <= dueDay
+        }
+    }
+
+    static func startOfWeekSunday(for date: Date, calendar: Calendar = .current) -> Date {
+        let weekday = calendar.component(.weekday, from: date) // 1 = Sunday
+        let daysSinceSunday = weekday - 1
+        return calendar.date(byAdding: .day, value: -daysSinceSunday, to: calendar.startOfDay(for: date))
+            ?? calendar.startOfDay(for: date)
     }
 }
 

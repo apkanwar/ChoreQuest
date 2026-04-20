@@ -43,18 +43,7 @@ struct KidsStats: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        // TODO: Show stars wallet
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "star.circle.fill")
-                                .imageScale(.large)
-                            Text("\(currentKidStars)")
-                                .monospacedDigit()
-                        }
-                        .foregroundStyle(Color(red: 1, green: 0.7529411765, blue: 0)) //#FFC000
-                    }
-                    .accessibilityLabel("Stars \(currentKidStars)")
+                    KidProfileToolbarButton()
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { isPresentingSettings = true } label: {
@@ -68,11 +57,6 @@ struct KidsStats: View {
                 SettingsView()
             }
         }
-    }
-
-    private var currentKidStars: Int {
-        guard let kidId = session.profile?.id else { return 0 }
-        return familyVM.kids.first(where: { $0.id == kidId })?.stars ?? 0
     }
 
     private var sortedLeaderboardItems: [LeaderboardItem] {

@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct KidMainView: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var session: AppSessionViewModel
+
     var body: some View {
         TabView {
             NavigationStack {
@@ -22,6 +25,13 @@ struct KidMainView: View {
             }
             .tabItem {
                 Label("Stats", systemImage: "trophy")
+            }
+        }
+        .onChange(of: scenePhase) { oldPhase, newPhase in
+            guard newPhase == .active else { return }
+            Task {
+                await session.refreshKidLoginStreakIfNeeded()
+                await session.refreshFamilyFromServer(preserveCurrentStateOnFailure: true)
             }
         }
     }

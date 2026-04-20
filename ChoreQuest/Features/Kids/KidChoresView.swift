@@ -7,7 +7,6 @@ import UIKit
 struct KidChoresView: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @EnvironmentObject private var choresVM: ChoresViewModel
-    @EnvironmentObject private var familyVM: FamilyViewModel
 
     @State private var uploadingChoreId: UUID?
     @State private var errorMessage: String?
@@ -38,18 +37,7 @@ struct KidChoresView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    // TODO: Show stars wallet
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "star.circle.fill")
-                            .imageScale(.large)
-                        Text("\(currentKidStars)")
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(Color(red: 1, green: 0.7529411765, blue: 0)) //#FFC000
-                }
-                .accessibilityLabel("Stars \(currentKidStars)")
+                KidProfileToolbarButton()
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { isPresentingFeedback = true } label: {
@@ -98,32 +86,6 @@ struct KidChoresView: View {
 }
 
 private extension KidChoresView {
-    func isSubmissionOpen(for chore: Chore, dueDate: Date, on date: Date = Date()) -> Bool {
-        if chore.paused { return false }
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: date)
-        switch chore.frequency {
-        case .once:
-            return true
-        case .daily:
-            return calendar.isDate(calendar.startOfDay(for: dueDate), inSameDayAs: today)
-        case .weekly:
-            let choreWeekStart = startOfWeekSunday(for: dueDate, calendar: calendar)
-            let todayWeekStart = startOfWeekSunday(for: today, calendar: calendar)
-            return choreWeekStart == todayWeekStart
-        case .monthly:
-            let choreComps = calendar.dateComponents([.year, .month], from: dueDate)
-            let todayComps = calendar.dateComponents([.year, .month], from: today)
-            return choreComps.year == todayComps.year && choreComps.month == todayComps.month
-        }
-    }
-
-    func startOfWeekSunday(for date: Date, calendar: Calendar) -> Date {
-        let weekday = calendar.component(.weekday, from: date) // 1 = Sunday
-        let daysSinceSunday = weekday - 1
-        return calendar.date(byAdding: .day, value: -daysSinceSunday, to: calendar.startOfDay(for: date)) ?? calendar.startOfDay(for: date)
-    }
-
     @ViewBuilder
     var choresContent: some View {
         if assignedChores.isEmpty {
@@ -147,7 +109,7 @@ private extension KidChoresView {
         VStack(alignment: .leading, spacing: AppSpacing.section) {
             AppSectionHeader(title: "My Chores")
             ForEach(assignedChores) { assignment in
-                let canSubmit = isSubmissionOpen(for: assignment.chore, dueDate: assignment.dueDate)
+                let canSubmit = assignment.chore.isSubmissionOpen(for: assignment.dueDate)
                 KidChoreRow(
                     chore: assignment.chore,
                     dueDate: assignment.dueDate,
@@ -169,11 +131,6 @@ private extension KidChoresView {
             guard !chore.paused, let dueDate = chore.dueDate(for: kidId) else { return nil }
             return KidAssignedChore(chore: chore, dueDate: dueDate)
         }
-    }
-
-    var currentKidStars: Int {
-        guard let kidId = session.profile?.id else { return 0 }
-        return familyVM.kids.first(where: { $0.id == kidId })?.stars ?? 0
     }
 
     var isErrorPresented: Binding<Bool> {
@@ -221,16 +178,16 @@ private extension KidChoresView {
         }
         if shouldSkip { return }
 
-        guard let kidUid = session.profile?.id else {
+        guard session.profile?.id != nil else {
             await MainActor.run { self.isRefreshingSubmissions = false }
             return
         }
-        let submissions = await session.fetchSubmissions()
-        let ids: [UUID] = submissions
-            .filter { $0.type == .chore && $0.kidUid == kidUid && $0.status == .pending }
-            .compactMap { $0.choreId }
+        let previousPendingChoreIDs = await MainActor.run { self.submittedChoreIDs }
+        let refreshedPendingChoreIDs = await session.refreshKidPendingChoreIDs(
+            previousPendingChoreIDs: previousPendingChoreIDs
+        )
         await MainActor.run {
-            self.submittedChoreIDs = Set(ids)
+            self.submittedChoreIDs = refreshedPendingChoreIDs
             self.isRefreshingSubmissions = false
         }
     }
@@ -238,8 +195,10 @@ private extension KidChoresView {
     func submit(chore: Chore, with photoData: Data) async {
         guard let profile = session.profile, profile.familyId != nil else { return }
         await MainActor.run { self.uploadingChoreId = chore.id }
-        await session.submitChoreEvidence(chore: chore, photoData: photoData)
-        _ = await MainActor.run { self.submittedChoreIDs.insert(chore.id) }
+        let didSubmit = await session.submitChoreEvidence(chore: chore, photoData: photoData)
+        if didSubmit {
+            _ = await MainActor.run { self.submittedChoreIDs.insert(chore.id) }
+        }
         await refreshSubmitted()
         await MainActor.run {
             self.uploadingChoreId = nil
@@ -285,12 +244,6 @@ private struct KidChoreRow: View {
     }
 
     private var rowBackground: Color { AppColors.rowAccent }
-
-    private func startOfWeekSunday(for date: Date, calendar: Calendar) -> Date {
-        let weekday = calendar.component(.weekday, from: date) // 1 = Sunday
-        let daysSinceSunday = weekday - 1
-        return calendar.date(byAdding: .day, value: -daysSinceSunday, to: calendar.startOfDay(for: date)) ?? calendar.startOfDay(for: date)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

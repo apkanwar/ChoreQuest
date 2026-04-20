@@ -1,9 +1,6 @@
 import SwiftUI
 
 struct KidRewardsScreen: View {
-    @EnvironmentObject private var session: AppSessionViewModel
-    @EnvironmentObject private var familyVM: FamilyViewModel
-
     @State private var isPresentingSettings = false
 
     var body: some View {
@@ -12,19 +9,8 @@ struct KidRewardsScreen: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        // TODO: Show stars wallet
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "star.circle.fill")
-                                .imageScale(.large)
-                            Text("\(currentKidStars)")
-                                .monospacedDigit()
-                        }
-                        .foregroundStyle(Color(red: 1, green: 0.7529411765, blue: 0)) //#FFC000
-                    }
-                    .accessibilityLabel("Stars \(currentKidStars)")
-                }
+                KidProfileToolbarButton()
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { isPresentingSettings = true } label: {
                     Image(systemName: "gearshape")
@@ -36,13 +22,6 @@ struct KidRewardsScreen: View {
         .sheet(isPresented: $isPresentingSettings) {
             SettingsView()
         }
-    }
-}
-
-private extension KidRewardsScreen {
-    var currentKidStars: Int {
-        guard let kidId = session.profile?.id else { return 0 }
-        return familyVM.kids.first(where: { $0.id == kidId })?.stars ?? 0
     }
 }
 

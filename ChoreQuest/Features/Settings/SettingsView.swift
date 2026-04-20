@@ -29,9 +29,13 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .interactiveDismissDisabled(session.isProcessing)
             .onAppear { syncDrafts() }
-            .onChange(of: session.profile) { syncDrafts() }
-            .onChange(of: session.currentFamily) { syncDrafts() }
-            .onChange(of: session.state) { newState in
+            .onChange(of: session.profile) { _, _ in
+                syncDrafts()
+            }
+            .onChange(of: session.currentFamily) { _, _ in
+                syncDrafts()
+            }
+            .onChange(of: session.state) { _, newState in
                 switch newState {
                 case .parent, .kid:
                     break

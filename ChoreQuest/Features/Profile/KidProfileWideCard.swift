@@ -1,0 +1,52 @@
+import SwiftUI
+
+struct KidProfileWideCard: View {
+    let model: KidProfileCardModel
+
+    var body: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(model.title)
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                Text(model.stat)
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.65)
+            }
+            Spacer(minLength: 16)
+            iconBadge
+        }
+        .frame(maxWidth: .infinity, minHeight: 100, maxHeight: 100, alignment: .leading)
+        .padding(32)
+        .background(cardBackground)
+    }
+
+    private var iconBadge: some View {
+        Circle()
+            .fill(.white)
+            .frame(width: 46, height: 46)
+            .overlay(
+                Image(systemName: model.systemImage)
+                    .foregroundStyle(model.backgroundColor)
+            )
+    }
+
+    private var cardBackground: some View {
+        RoundedRectangle(cornerRadius: AppSpacing.cardCornerRadius, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [
+                        model.backgroundColor.opacity(0.66),
+                        model.backgroundColor.opacity(0.22)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: AppSpacing.cardCornerRadius, style: .continuous)
+                    .stroke(AppColors.cardBorder, lineWidth: 0.5)
+            )
+    }
+}

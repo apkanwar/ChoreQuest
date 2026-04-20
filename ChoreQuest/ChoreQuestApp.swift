@@ -36,6 +36,11 @@ struct ChoreQuestApp: App {
                         inAppBrowser.open(url)
                     }
                 )
+                .onOpenURL { url in
+#if canImport(StripePaymentSheet)
+                    _ = StripeAPI.handleURLCallback(with: url)
+#endif
+                }
             #if canImport(UIKit) && canImport(SafariServices)
                 .sheet(item: $inAppBrowser.presentedLink) { link in
                     InAppBrowserView(url: link.url)
@@ -86,19 +91,6 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         NSLog("APNs registration failed: \(error.localizedDescription)")
-    }
-
-    func application(
-        _ app: UIApplication,
-        open url: URL,
-        options: [UIApplication.OpenURLOptionsKey: Any] = [:]
-    ) -> Bool {
-#if canImport(StripePaymentSheet)
-        if StripeAPI.handleURLCallback(with: url) {
-            return true
-        }
-#endif
-        return false
     }
 
     // Show banners/sounds when app is in foreground.

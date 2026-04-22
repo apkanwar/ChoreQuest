@@ -41,20 +41,6 @@ final class AppSessionViewModel: ObservableObject {
         case kid(UserProfile)
     }
 
-    enum OverdueProcessingScope: Equatable {
-        case family
-        case kid(String)
-
-        func includes(_ kidId: String) -> Bool {
-            switch self {
-            case .family:
-                return true
-            case let .kid(targetKidId):
-                return kidId == targetKidId
-            }
-        }
-    }
-
     @Published private(set) var state: FlowState = .loading
     @Published private(set) var isProcessing = false
     @Published private(set) var profile: UserProfile?
@@ -770,11 +756,13 @@ final class AppSessionViewModel: ObservableObject {
         do { return try await firestoreService.fetchSubmissions(familyId: familyId) } catch { handle(error); return [] }
     }
 
-    func refreshKidPendingChoreIDs(previousPendingChoreIDs: Set<UUID>) async -> Set<UUID> {
+    func refreshKidPendingChoreCycles(
+        previousPendingChoreCycles: Set<ChoreSubmissionCycle>
+    ) async -> Set<ChoreSubmissionCycle> {
         guard let profile = self.profile,
               profile.role == .kid,
               let familyId = profile.familyId else {
-            return previousPendingChoreIDs
+            return previousPendingChoreCycles
         }
 
         let submissions: [Submission]
@@ -782,22 +770,22 @@ final class AppSessionViewModel: ObservableObject {
             submissions = try await firestoreService.fetchSubmissions(familyId: familyId)
         } catch {
             handle(error)
-            return previousPendingChoreIDs
+            return previousPendingChoreCycles
         }
 
-        let currentPendingChoreIDs = Set(
+        let currentPendingChoreCycles = Set(
             submissions
                 .filter { $0.type == .chore && $0.kidUid == profile.id && $0.status == .pending }
-                .compactMap(\.choreId)
+                .compactMap(\.choreSubmissionCycle)
         )
 
-        let disappearedPendingChoreIDs = previousPendingChoreIDs.subtracting(currentPendingChoreIDs)
-        guard !disappearedPendingChoreIDs.isEmpty else {
-            return currentPendingChoreIDs
+        let disappearedPendingChoreCycles = previousPendingChoreCycles.subtracting(currentPendingChoreCycles)
+        guard !disappearedPendingChoreCycles.isEmpty else {
+            return currentPendingChoreCycles
         }
 
         let didRefreshFamily = await refreshFamilyFromServer(preserveCurrentStateOnFailure: true)
-        return didRefreshFamily ? currentPendingChoreIDs : previousPendingChoreIDs
+        return didRefreshFamily ? currentPendingChoreCycles : previousPendingChoreCycles
     }
 
     func fetchPredefinedChores(forceRefresh: Bool = false) async -> [PredefinedChoreTemplate] {
@@ -1305,10 +1293,14 @@ private extension AppSessionViewModel {
     @discardableResult
     func loadFamilyData(
         familyId: String,
-        preserveCurrentStateOnFailure: Bool = false
+        preserveCurrentStateOnFailure: Bool = false,
+        skipAutomaticOverdueProcessing: Bool = false
     ) async -> Bool {
         let previousSyncSuspended = self.isSyncSuspended
         self.isSyncSuspended = true
+        if self.shouldProcessOverdueChoresAutomatically && !skipAutomaticOverdueProcessing {
+            _ = await self.reconcileOverdueChores(reportErrors: false)
+        }
         do {
             let snapshot = try await firestoreService.fetchFamilySnapshot(familyId: familyId)
             let predefinedChores = cachedPredefinedChores ?? []
@@ -1351,9 +1343,6 @@ private extension AppSessionViewModel {
                     }
                 }
                 self.isSyncSuspended = false
-            }
-            if self.shouldProcessOverdueChoresAutomatically {
-                await self.processOverdueChores()
             }
             return true
         } catch {
@@ -1529,104 +1518,42 @@ private extension AppSessionViewModel {
         }
     }
 
-    private func nextDueDate(for frequency: Chore.Frequency, from current: Date, relativeTo today: Date) -> Date {
-        guard frequency != .once else { return current }
-
-        let calendar = Calendar.current
-        var candidate = current
-        while calendar.startOfDay(for: candidate) < today {
-            switch frequency {
-            case .daily:
-                candidate = calendar.date(byAdding: .day, value: 1, to: candidate) ?? candidate
-            case .weekly:
-                candidate = calendar.date(byAdding: .day, value: 7, to: candidate) ?? candidate
-            case .monthly:
-                candidate = calendar.date(byAdding: .month, value: 1, to: candidate) ?? candidate
-            case .once:
-                break
-            }
-        }
-        return candidate
-    }
-
     private func registerPushNotificationsIfNeeded() {
         #if canImport(UIKit)
         pushService.requestPermissionAndRegister()
         #endif
     }
 
-    func processOverdueChores() async {
+    private func reconcileOverdueChores(reportErrors: Bool) async -> OverdueChoreProcessingSummary {
         guard let profile = self.profile,
               let familyId = profile.familyId,
-              let processingScope = overdueProcessingScope(for: profile) else { return }
-        if isProcessingOverdue { return }
+              let processingScope = overdueProcessingScope(for: profile) else { return .empty }
+        if isProcessingOverdue { return .empty }
         isProcessingOverdue = true
         defer { isProcessingOverdue = false }
-
-        // Work with a snapshot to avoid mutating while iterating
-        let chores = self.choresViewModel.chores
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-
-        for chore in chores {
-            if chore.paused { continue }
-            let overdueAssignees = chore.assignees.filter {
-                processingScope.includes($0.userId) && calendar.startOfDay(for: $0.dueDate) < today
+        do {
+            return try await self.firestoreService.processOverdueChores(
+                familyId: familyId,
+                scope: processingScope
+            )
+        } catch {
+            if reportErrors {
+                handle(error)
             }
-            guard !overdueAssignees.isEmpty else { continue }
-
-            var updated = chore
-
-            for assignee in overdueAssignees {
-                let rescheduledDueDate: Date?
-                switch chore.frequency {
-                case .once:
-                    rescheduledDueDate = nil
-                case .daily, .weekly, .monthly:
-                    rescheduledDueDate = nextDueDate(
-                        for: chore.frequency,
-                        from: assignee.dueDate,
-                        relativeTo: today
-                    )
-                }
-
-                let result: OverdueChorePenaltyProcessingResult
-                do {
-                    result = try await self.firestoreService.processOverdueChorePenalty(
-                        familyId: familyId,
-                        choreId: chore.id,
-                        kidId: assignee.userId,
-                        expectedDueDate: assignee.dueDate,
-                        rescheduledDueDate: rescheduledDueDate
-                    )
-                } catch {
-                    continue
-                }
-
-                if result.didProcess, result.appliedPenalty != 0 {
-                    await MainActor.run {
-                        self.familyViewModel.addStars(toKidId: assignee.userId, delta: result.appliedPenalty)
-                    }
-                }
-
-                if let resolvedDueDate = result.resolvedDueDate {
-                    if updated.isAssigned(to: assignee.userId) {
-                        updated.setDueDate(resolvedDueDate, for: assignee.userId)
-                    } else {
-                        updated.addAssignee(assignee.userId, dueDate: resolvedDueDate)
-                    }
-                } else {
-                    updated.removeAssignee(assignee.userId)
-                }
-            }
-
-            switch updated.frequency {
-            case .once where updated.assignees.isEmpty:
-                await MainActor.run { self.choresViewModel.remove(chore) }
-            default:
-                await MainActor.run { self.choresViewModel.update(updated) }
-            }
+            return .empty
         }
+    }
+
+    func processOverdueChores() async {
+        guard let familyId = profile?.familyId else { return }
+        let summary = await reconcileOverdueChores(reportErrors: true)
+        guard summary.didProcessAny else { return }
+
+        _ = await loadFamilyData(
+            familyId: familyId,
+            preserveCurrentStateOnFailure: true,
+            skipAutomaticOverdueProcessing: true
+        )
     }
 
     private func overdueProcessingScope(for profile: UserProfile) -> OverdueProcessingScope? {

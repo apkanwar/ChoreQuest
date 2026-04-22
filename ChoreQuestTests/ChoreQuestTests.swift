@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import ChoreQuest
 
+@MainActor
 @Suite(.serialized)
 struct ChoreQuestTests {
     @Test
@@ -1232,8 +1233,9 @@ struct ChoreQuestTests {
         #expect(initialLocalChore.dueDate(for: kid.id) == dueDate)
 
         await fixture.session.submitChoreEvidence(chore: chore, photoData: Data([0x01, 0x02, 0x03]))
-        let initialPendingChoreIDs = await fixture.session.refreshKidPendingChoreIDs(previousPendingChoreIDs: [])
-        #expect(initialPendingChoreIDs == Set([chore.id]))
+        let expectedCycle = ChoreSubmissionCycle(choreId: chore.id, dueDate: dueDate)
+        let initialPendingChoreCycles = await fixture.session.refreshKidPendingChoreCycles(previousPendingChoreCycles: [])
+        #expect(initialPendingChoreCycles == Set([expectedCycle]))
 
         let submissions = try await service.fetchSubmissions(familyId: family.id)
         let submission = try #require(submissions.first)
@@ -1245,11 +1247,11 @@ struct ChoreQuestTests {
             giftCardFulfillment: nil
         )
 
-        let refreshedPendingChoreIDs = await fixture.session.refreshKidPendingChoreIDs(
-            previousPendingChoreIDs: initialPendingChoreIDs
+        let refreshedPendingChoreCycles = await fixture.session.refreshKidPendingChoreCycles(
+            previousPendingChoreCycles: initialPendingChoreCycles
         )
 
-        #expect(refreshedPendingChoreIDs.isEmpty)
+        #expect(refreshedPendingChoreCycles.isEmpty)
 
         let updatedLocalChore = try #require(fixture.choresViewModel.chores.first(where: { $0.id == chore.id }))
         #expect(updatedLocalChore.dueDate(for: kid.id) == expectedNextDueDate)
@@ -1296,8 +1298,9 @@ struct ChoreQuestTests {
 
         let fixture = try await KidSessionFixture.make(kid: kid, service: service)
         await fixture.session.submitChoreEvidence(chore: chore, photoData: Data([0x01, 0x02, 0x03]))
-        let initialPendingChoreIDs = await fixture.session.refreshKidPendingChoreIDs(previousPendingChoreIDs: [])
-        #expect(initialPendingChoreIDs == Set([chore.id]))
+        let expectedCycle = ChoreSubmissionCycle(choreId: chore.id, dueDate: dueDate)
+        let initialPendingChoreCycles = await fixture.session.refreshKidPendingChoreCycles(previousPendingChoreCycles: [])
+        #expect(initialPendingChoreCycles == Set([expectedCycle]))
 
         let submissions = try await service.fetchSubmissions(familyId: family.id)
         let submission = try #require(submissions.first)
@@ -1309,11 +1312,11 @@ struct ChoreQuestTests {
             giftCardFulfillment: nil
         )
 
-        let refreshedPendingChoreIDs = await fixture.session.refreshKidPendingChoreIDs(
-            previousPendingChoreIDs: initialPendingChoreIDs
+        let refreshedPendingChoreCycles = await fixture.session.refreshKidPendingChoreCycles(
+            previousPendingChoreCycles: initialPendingChoreCycles
         )
 
-        #expect(refreshedPendingChoreIDs.isEmpty)
+        #expect(refreshedPendingChoreCycles.isEmpty)
 
         let updatedLocalChore = try #require(fixture.choresViewModel.chores.first(where: { $0.id == chore.id }))
         #expect(updatedLocalChore.dueDate(for: kid.id) == nil)
@@ -1361,8 +1364,9 @@ struct ChoreQuestTests {
 
         let fixture = try await KidSessionFixture.make(kid: kid, service: service)
         await fixture.session.submitChoreEvidence(chore: chore, photoData: Data([0x01, 0x02, 0x03]))
-        let initialPendingChoreIDs = await fixture.session.refreshKidPendingChoreIDs(previousPendingChoreIDs: [])
-        #expect(initialPendingChoreIDs == Set([chore.id]))
+        let expectedCycle = ChoreSubmissionCycle(choreId: chore.id, dueDate: dueDate)
+        let initialPendingChoreCycles = await fixture.session.refreshKidPendingChoreCycles(previousPendingChoreCycles: [])
+        #expect(initialPendingChoreCycles == Set([expectedCycle]))
 
         let submissions = try await service.fetchSubmissions(familyId: family.id)
         let submission = try #require(submissions.first)
@@ -1375,11 +1379,11 @@ struct ChoreQuestTests {
         )
         service.configureMockFamilySnapshotFetchError("Unable to refresh family snapshot.")
 
-        let refreshedPendingChoreIDs = await fixture.session.refreshKidPendingChoreIDs(
-            previousPendingChoreIDs: initialPendingChoreIDs
+        let refreshedPendingChoreCycles = await fixture.session.refreshKidPendingChoreCycles(
+            previousPendingChoreCycles: initialPendingChoreCycles
         )
 
-        #expect(refreshedPendingChoreIDs == initialPendingChoreIDs)
+        #expect(refreshedPendingChoreCycles == initialPendingChoreCycles)
         let unchangedLocalChore = try #require(fixture.choresViewModel.chores.first(where: { $0.id == chore.id }))
         #expect(unchangedLocalChore.dueDate(for: kid.id) == dueDate)
     }
@@ -1470,6 +1474,61 @@ struct ChoreQuestTests {
         #expect(updatedChore.dueDate(for: approvedKid.id) == dueDate)
         #expect(updatedChore.dueDate(for: remainingKid.id) == dueDate)
         #expect(updatedChore.dueDate(for: approvedKid.id) != nextDueDate)
+    }
+
+    @Test
+    @MainActor
+    func kidDailyOverdueProcessingRollsToCurrentDay() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Kid Daily Overdue", owner: parent)
+        let kidInvite = try await service.createInvite(
+            familyId: family.id,
+            role: .kid,
+            maxUses: 1
+        )
+        let kid = UserProfile(
+            id: "kid-\(UUID().uuidString)",
+            displayName: "Kid Kim"
+        )
+        _ = try await service.joinFamily(withInviteCode: kidInvite.code, user: kid)
+        _ = try await service.updateKidStars(kidId: kid.id, delta: 7, familyId: family.id)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
+        let today = calendar.startOfDay(for: Date())
+        let overdueDate = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+
+        let chore = Chore(
+            name: "Make Bed",
+            assignees: [ChoreAssignee(userId: kid.id, dueDate: overdueDate)],
+            dueDate: overdueDate,
+            rewardStars: 5,
+            punishmentStars: 4,
+            frequency: .daily,
+            icon: "🛏️"
+        )
+        try await service.saveChores([chore], familyId: family.id)
+
+        let fixture = try await KidSessionFixture.make(
+            kid: kid,
+            service: service,
+            shouldProcessOverdueChoresAutomatically: true
+        )
+
+        let updatedLocalChore = try #require(fixture.choresViewModel.chores.first(where: { $0.id == chore.id }))
+        #expect(updatedLocalChore.dueDate(for: kid.id) == today)
+        #expect(fixture.familyViewModel.kids.first(where: { $0.id == kid.id })?.stars == 3)
+
+        let history = try await service.fetchHistory(familyId: family.id)
+        #expect(history.count == 1)
+        #expect(history.first?.type == .choreMissed)
+        #expect(history.first?.kidId == kid.id)
     }
 
     @Test
@@ -1664,6 +1723,82 @@ struct ChoreQuestTests {
 
         let updatedKid = try await service.fetchUserProfile(uid: kid.id)
         #expect(updatedKid?.stars == 2)
+    }
+
+    @Test
+    @MainActor
+    func pendingDailySubmissionAdvancesWithoutPenaltyAndAllowsNextCycleSubmission() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+        service.configureMockBonusValues(.default)
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Pending Daily Catch Up", owner: parent)
+        let invite = try await service.createInvite(
+            familyId: family.id,
+            role: .kid,
+            maxUses: 1
+        )
+        let kid = UserProfile(
+            id: "kid-\(UUID().uuidString)",
+            displayName: "Kid Kim"
+        )
+        _ = try await service.joinFamily(withInviteCode: invite.code, user: kid)
+        _ = try await service.updateKidStars(kidId: kid.id, delta: 7, familyId: family.id)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
+        let today = calendar.startOfDay(for: Date())
+        let overdueDate = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+
+        let chore = Chore(
+            name: "Feed the Fish",
+            assignees: [ChoreAssignee(userId: kid.id, dueDate: overdueDate)],
+            dueDate: overdueDate,
+            rewardStars: 5,
+            punishmentStars: 4,
+            frequency: .daily,
+            icon: "🐠"
+        )
+        try await service.saveChores([chore], familyId: family.id)
+        try await service.createSubmission(
+            Submission(
+                type: .chore,
+                kidUid: kid.id,
+                choreId: chore.id,
+                choreName: chore.name,
+                assignmentDueDate: overdueDate,
+                rewardStars: chore.rewardStars
+            ),
+            familyId: family.id
+        )
+
+        let fixture = try await KidSessionFixture.make(
+            kid: kid,
+            service: service,
+            shouldProcessOverdueChoresAutomatically: true
+        )
+
+        let updatedLocalChore = try #require(fixture.choresViewModel.chores.first(where: { $0.id == chore.id }))
+        #expect(updatedLocalChore.dueDate(for: kid.id) == today)
+        #expect(fixture.familyViewModel.kids.first(where: { $0.id == kid.id })?.stars == 7)
+
+        let historyAfterRefresh = try await service.fetchHistory(familyId: family.id)
+        #expect(historyAfterRefresh.isEmpty)
+
+        let didSubmitNextCycle = await fixture.session.submitChoreEvidence(
+            chore: updatedLocalChore,
+            photoData: Data([0x01, 0x02, 0x03])
+        )
+
+        #expect(didSubmitNextCycle == true)
+
+        let submissions = try await service.fetchSubmissions(familyId: family.id)
+        #expect(submissions.count == 2)
+        #expect(Set(submissions.compactMap(\.assignmentDueDate)) == Set([overdueDate, today]))
     }
 
     @Test
@@ -1979,6 +2114,215 @@ struct ChoreQuestTests {
             #expect(nsError.code == 409)
             #expect(nsError.localizedDescription == ChoreSubmissionMessages.duplicatePending)
         }
+    }
+
+    @Test
+    func createSubmissionAllowsNextRecurringCycleWhilePreviousCycleIsPending() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Recurring Pending Validation", owner: parent)
+        let invite = try await service.createInvite(
+            familyId: family.id,
+            role: .kid,
+            maxUses: 1
+        )
+        let kid = UserProfile(
+            id: "kid-\(UUID().uuidString)",
+            displayName: "Kid Kim"
+        )
+        _ = try await service.joinFamily(withInviteCode: invite.code, user: kid)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
+        let today = calendar.startOfDay(for: Date())
+        let previousDueDate = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+
+        var chore = Chore(
+            name: "Lunchbox Cleanup",
+            assignees: [ChoreAssignee(userId: kid.id, dueDate: previousDueDate)],
+            dueDate: previousDueDate,
+            rewardStars: 6,
+            punishmentStars: 2,
+            frequency: .daily,
+            icon: "🥪"
+        )
+        try await service.saveChores([chore], familyId: family.id)
+
+        try await service.createSubmission(
+            Submission(
+                type: .chore,
+                kidUid: kid.id,
+                choreId: chore.id,
+                choreName: chore.name,
+                assignmentDueDate: previousDueDate,
+                rewardStars: chore.rewardStars
+            ),
+            familyId: family.id
+        )
+
+        chore.setDueDate(today, for: kid.id)
+        try await service.saveChores([chore], familyId: family.id)
+
+        try await service.createSubmission(
+            Submission(
+                type: .chore,
+                kidUid: kid.id,
+                choreId: chore.id,
+                choreName: chore.name,
+                assignmentDueDate: today,
+                rewardStars: chore.rewardStars
+            ),
+            familyId: family.id
+        )
+
+        let submissions = try await service.fetchSubmissions(familyId: family.id)
+        #expect(submissions.count == 2)
+        #expect(Set(submissions.compactMap(\.assignmentDueDate)) == Set([previousDueDate, today]))
+    }
+
+    @Test
+    func lateApprovalOfPendingRecurringSubmissionDoesNotDoubleAdvanceCurrentDueDate() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Late Approval Daily", owner: parent)
+        let invite = try await service.createInvite(
+            familyId: family.id,
+            role: .kid,
+            maxUses: 1
+        )
+        let kid = UserProfile(
+            id: "kid-\(UUID().uuidString)",
+            displayName: "Kid Kim"
+        )
+        _ = try await service.joinFamily(withInviteCode: invite.code, user: kid)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
+        let today = calendar.startOfDay(for: Date())
+        let overdueDate = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+
+        var chore = Chore(
+            name: "Practice Piano",
+            assignees: [ChoreAssignee(userId: kid.id, dueDate: overdueDate)],
+            dueDate: overdueDate,
+            rewardStars: 5,
+            punishmentStars: 4,
+            frequency: .daily,
+            icon: "🎹"
+        )
+        try await service.saveChores([chore], familyId: family.id)
+
+        let submission = Submission(
+            type: .chore,
+            kidUid: kid.id,
+            choreId: chore.id,
+            choreName: chore.name,
+            assignmentDueDate: overdueDate,
+            rewardStars: chore.rewardStars
+        )
+        try await service.createSubmission(submission, familyId: family.id)
+        chore.setDueDate(today, for: kid.id)
+        try await service.saveChores([chore], familyId: family.id)
+        try await service.updateSubmissionStatus(
+            familyId: family.id,
+            submissionId: submission.id,
+            status: .approved,
+            rejectionReason: nil,
+            giftCardFulfillment: nil
+        )
+
+        let snapshot = try await service.fetchFamilySnapshot(familyId: family.id)
+        let updatedChore = try #require(snapshot.chores.first(where: { $0.id == chore.id }))
+        #expect(updatedChore.dueDate(for: kid.id) == today)
+
+        let history = try await service.fetchHistory(familyId: family.id)
+        let approvalEntry = try #require(history.first(where: { $0.submissionId == submission.id }))
+        #expect(approvalEntry.assignmentDueDate == overdueDate)
+
+        let updatedKid = try await service.fetchUserProfile(uid: kid.id)
+        #expect(updatedKid?.stars == chore.rewardStars)
+    }
+
+    @Test
+    func lateRejectionOfPendingRecurringSubmissionAppliesSinglePenaltyWithoutMovingCurrentDueDate() async throws {
+        let service = MockFirestoreService.shared
+        service.resetForTesting()
+
+        let parent = UserProfile(
+            id: "parent-\(UUID().uuidString)",
+            displayName: "Parent Pat"
+        )
+        let family = try await service.createFamily(named: "Late Rejection Daily", owner: parent)
+        let invite = try await service.createInvite(
+            familyId: family.id,
+            role: .kid,
+            maxUses: 1
+        )
+        let kid = UserProfile(
+            id: "kid-\(UUID().uuidString)",
+            displayName: "Kid Kim"
+        )
+        _ = try await service.joinFamily(withInviteCode: invite.code, user: kid)
+        _ = try await service.updateKidStars(kidId: kid.id, delta: 7, familyId: family.id)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
+        let today = calendar.startOfDay(for: Date())
+        let overdueDate = try #require(calendar.date(byAdding: .day, value: -1, to: today))
+
+        var chore = Chore(
+            name: "Sweep Kitchen",
+            assignees: [ChoreAssignee(userId: kid.id, dueDate: overdueDate)],
+            dueDate: overdueDate,
+            rewardStars: 5,
+            punishmentStars: 4,
+            frequency: .daily,
+            icon: "🧹"
+        )
+        try await service.saveChores([chore], familyId: family.id)
+
+        let submission = Submission(
+            type: .chore,
+            kidUid: kid.id,
+            choreId: chore.id,
+            choreName: chore.name,
+            assignmentDueDate: overdueDate,
+            rewardStars: chore.rewardStars
+        )
+        try await service.createSubmission(submission, familyId: family.id)
+        chore.setDueDate(today, for: kid.id)
+        try await service.saveChores([chore], familyId: family.id)
+        try await service.updateSubmissionStatus(
+            familyId: family.id,
+            submissionId: submission.id,
+            status: .rejected,
+            rejectionReason: "Too blurry",
+            giftCardFulfillment: nil
+        )
+
+        let snapshot = try await service.fetchFamilySnapshot(familyId: family.id)
+        let updatedChore = try #require(snapshot.chores.first(where: { $0.id == chore.id }))
+        #expect(updatedChore.dueDate(for: kid.id) == today)
+
+        let updatedKid = try await service.fetchUserProfile(uid: kid.id)
+        #expect(updatedKid?.stars == 3)
+
+        let history = try await service.fetchHistory(familyId: family.id)
+        let rejectionEntry = try #require(history.first(where: { $0.submissionId == submission.id && $0.result == .rejected }))
+        #expect(rejectionEntry.type == .choreCompleted)
+        let penaltyEntry = try #require(history.first(where: { $0.type == .choreMissed && $0.assignmentDueDate == overdueDate }))
+        #expect(penaltyEntry.amount == -4)
+        #expect(penaltyEntry.note == "Too blurry")
     }
 
     @Test

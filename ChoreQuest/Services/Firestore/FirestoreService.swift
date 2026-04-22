@@ -10,12 +10,6 @@ private let firestoreWalletLogger = Logger(
     category: "WalletFirestore"
 )
 
-struct OverdueChorePenaltyProcessingResult {
-    let didProcess: Bool
-    let appliedPenalty: Int
-    let resolvedDueDate: Date?
-}
-
 private let overduePenaltyHistoryEntryDateFormatter: ISO8601DateFormatter = {
     let formatter = ISO8601DateFormatter()
     formatter.timeZone = TimeZone(secondsFromGMT: 0)
@@ -52,20 +46,9 @@ private func overduePenaltyHistoryNote(for dueDate: Date) -> String {
     return "Missed due on \(dueText)"
 }
 
-private func dueDate(for userId: String, in assignees: [ChoreAssignee]) -> Date? {
-    assignees.first(where: { $0.userId == userId })?.dueDate
-}
-
-private func replacingDueDate(
-    for userId: String,
-    in assignees: [ChoreAssignee],
-    with updatedDueDate: Date?
-) -> [ChoreAssignee] {
-    assignees.compactMap { assignee in
-        guard assignee.userId == userId else { return assignee }
-        guard let updatedDueDate else { return nil }
-        return ChoreAssignee(userId: assignee.userId, dueDate: updatedDueDate)
-    }
+private func rejectedChorePenaltyNote(for dueDate: Date) -> String {
+    let dueText = DateFormatter.localizedString(from: dueDate, dateStyle: .medium, timeStyle: .none)
+    return "Submission rejected for \(dueText)"
 }
 
 private func choreSubmissionConflictError(domain: String, message: String) -> NSError {
@@ -74,6 +57,23 @@ private func choreSubmissionConflictError(domain: String, message: String) -> NS
         code: 409,
         userInfo: [NSLocalizedDescriptionKey: message]
     )
+}
+
+private func hasPendingChoreSubmission(
+    in existingSubmissions: [Submission],
+    kidId: String,
+    choreId: UUID,
+    dueDate: Date,
+    excludingSubmissionId: UUID? = nil
+) -> Bool {
+    existingSubmissions.contains {
+        (excludingSubmissionId == nil || $0.id != excludingSubmissionId!) &&
+        $0.type == .chore &&
+        $0.status == .pending &&
+        $0.kidUid == kidId &&
+        $0.choreId == choreId &&
+        $0.assignmentDueDate == dueDate
+    }
 }
 
 private func validateChoreSubmission(
@@ -85,17 +85,18 @@ private func validateChoreSubmission(
     guard submission.type == .chore else { return }
 
     guard let choreId = submission.choreId,
+          let submittedDueDate = submission.assignmentDueDate,
           !submission.kidUid.isEmpty else {
         throw choreSubmissionConflictError(domain: domain, message: ChoreSubmissionMessages.noLongerAssigned)
     }
 
-    let duplicatePendingSubmissionExists = existingSubmissions.contains {
-        $0.id != submission.id &&
-        $0.type == .chore &&
-        $0.status == .pending &&
-        $0.kidUid == submission.kidUid &&
-        $0.choreId == choreId
-    }
+    let duplicatePendingSubmissionExists = hasPendingChoreSubmission(
+        in: existingSubmissions,
+        kidId: submission.kidUid,
+        choreId: choreId,
+        dueDate: submittedDueDate,
+        excludingSubmissionId: submission.id
+    )
     guard !duplicatePendingSubmissionExists else {
         throw choreSubmissionConflictError(domain: domain, message: ChoreSubmissionMessages.duplicatePending)
     }
@@ -106,8 +107,7 @@ private func validateChoreSubmission(
         throw choreSubmissionConflictError(domain: domain, message: ChoreSubmissionMessages.noLongerAssigned)
     }
 
-    guard let submittedDueDate = submission.assignmentDueDate,
-          submittedDueDate == currentDueDate else {
+    guard submittedDueDate == currentDueDate else {
         throw choreSubmissionConflictError(domain: domain, message: ChoreSubmissionMessages.overdueMoved)
     }
 
@@ -159,13 +159,10 @@ protocol FirestoreService {
         delta: Int,
         reversedByUid: String?
     ) async throws
-    func processOverdueChorePenalty(
+    func processOverdueChores(
         familyId: String,
-        choreId: UUID,
-        kidId: String,
-        expectedDueDate: Date,
-        rescheduledDueDate: Date?
-    ) async throws -> OverdueChorePenaltyProcessingResult
+        scope: OverdueProcessingScope
+    ) async throws -> OverdueChoreProcessingSummary
     func updateKidStars(kidId: String, delta: Int, familyId: String) async throws -> Int
 
     func fetchSubmissions(familyId: String) async throws -> [Submission]
@@ -1634,170 +1631,33 @@ final class FirebaseFirestoreService: FirestoreService {
         }
     }
 
-    func processOverdueChorePenalty(
+    func processOverdueChores(
         familyId: String,
-        choreId: UUID,
-        kidId: String,
-        expectedDueDate: Date,
-        rescheduledDueDate: Date?
-    ) async throws -> OverdueChorePenaltyProcessingResult {
-        guard !kidId.isEmpty else {
+        scope: OverdueProcessingScope
+    ) async throws -> OverdueChoreProcessingSummary {
+        _ = scope
+#if canImport(FirebaseFunctions)
+        let callable = functions.httpsCallable("processOverdueChores")
+        let result = try await callable.call(["familyId": familyId])
+        guard let data = result.data as? [String: Any] else {
             throw NSError(
                 domain: "FirebaseFirestoreService",
-                code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Kid id is required for overdue processing."]
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Invalid overdue processing response."]
             )
         }
 
-        let familyRef = db.collection(Collection.families).document(familyId)
-        let choreRef = familyRef.collection(Collection.chores).document(choreId.uuidString)
-        let historyEntryId = overduePenaltyHistoryEntryId(choreId: choreId, kidId: kidId, dueDate: expectedDueDate)
-        let historyRef = familyRef.collection(Collection.history).document(historyEntryId.uuidString)
-        let kidRef = db.collection(Collection.users).document(kidId)
-        let processedAt = Date()
-        let today = Calendar.current.startOfDay(for: processedAt)
-
-        let payload = try await db.runTransaction { txn, errorPointer -> Any? in
-            func resultPayload(
-                didProcess: Bool,
-                appliedPenalty: Int,
-                resolvedDueDate: Date?
-            ) -> [String: Any] {
-                var result: [String: Any] = [
-                    "didProcess": didProcess,
-                    "appliedPenalty": appliedPenalty
-                ]
-                if let resolvedDueDate {
-                    result["resolvedDueDate"] = Timestamp(date: resolvedDueDate)
-                }
-                return result
-            }
-
-            do {
-                let historySnap = try txn.getDocument(historyRef)
-                let choreSnap = try txn.getDocument(choreRef)
-                let choreData = choreSnap.data() ?? [:]
-                let currentAssignees = choreSnap.exists ? self.decodeAssignees(choreData["assignees"]) : []
-                let currentDueDate = dueDate(for: kidId, in: currentAssignees)
-
-                if historySnap.exists {
-                    if currentDueDate == expectedDueDate,
-                       Calendar.current.startOfDay(for: expectedDueDate) < today {
-                        let updatedAssignees = replacingDueDate(
-                            for: kidId,
-                            in: currentAssignees,
-                            with: rescheduledDueDate
-                        )
-                        if updatedAssignees.isEmpty {
-                            txn.deleteDocument(choreRef)
-                        } else {
-                            txn.setData([
-                                "assignees": self.encodeAssignees(updatedAssignees),
-                                "updatedAt": FieldValue.serverTimestamp()
-                            ], forDocument: choreRef, merge: true)
-                        }
-                        return resultPayload(
-                            didProcess: false,
-                            appliedPenalty: 0,
-                            resolvedDueDate: rescheduledDueDate
-                        )
-                    }
-
-                    return resultPayload(
-                        didProcess: false,
-                        appliedPenalty: 0,
-                        resolvedDueDate: currentDueDate
-                    )
-                }
-
-                guard choreSnap.exists else {
-                    return resultPayload(didProcess: false, appliedPenalty: 0, resolvedDueDate: nil)
-                }
-
-                guard let currentDueDate, currentDueDate == expectedDueDate else {
-                    return resultPayload(
-                        didProcess: false,
-                        appliedPenalty: 0,
-                        resolvedDueDate: currentDueDate
-                    )
-                }
-
-                guard Calendar.current.startOfDay(for: currentDueDate) < today else {
-                    return resultPayload(
-                        didProcess: false,
-                        appliedPenalty: 0,
-                        resolvedDueDate: currentDueDate
-                    )
-                }
-
-                let kidSnap = try txn.getDocument(kidRef)
-                guard kidSnap.exists else {
-                    throw NSError(
-                        domain: "FirebaseFirestoreService",
-                        code: 404,
-                        userInfo: [NSLocalizedDescriptionKey: "Kid entry not found for overdue processing."]
-                    )
-                }
-
-                let penalty = -(self.decodeInteger(choreData["punishmentStars"]) ?? 0)
-                let currentStars = self.decodeInteger(kidSnap.data()?["stars"]) ?? 0
-                let newStars = max(0, currentStars + penalty)
-                let appliedPenalty = newStars - currentStars
-
-                txn.updateData([
-                    "stars": newStars,
-                    "updatedAt": FieldValue.serverTimestamp()
-                ], forDocument: kidRef)
-
-                let updatedAssignees = replacingDueDate(
-                    for: kidId,
-                    in: currentAssignees,
-                    with: rescheduledDueDate
-                )
-                if updatedAssignees.isEmpty {
-                    txn.deleteDocument(choreRef)
-                } else {
-                    txn.setData([
-                        "assignees": self.encodeAssignees(updatedAssignees),
-                        "updatedAt": FieldValue.serverTimestamp()
-                    ], forDocument: choreRef, merge: true)
-                }
-
-                var historyData: [String: Any] = [
-                    "entryId": historyEntryId.uuidString,
-                    "type": HistoryType.choreMissed.rawValue,
-                    "kidId": kidId,
-                    "title": choreData["name"] as? String ?? "",
-                    "icon": choreData["icon"] as Any,
-                    "amount": appliedPenalty,
-                    "timestamp": Timestamp(date: processedAt),
-                    "choreId": choreId.uuidString,
-                    "assignmentDueDate": Timestamp(date: expectedDueDate),
-                    "note": overduePenaltyHistoryNote(for: expectedDueDate)
-                ]
-                historyData = historyData.compactMapValues { $0 }
-                txn.setData(historyData, forDocument: historyRef)
-
-                return resultPayload(
-                    didProcess: true,
-                    appliedPenalty: appliedPenalty,
-                    resolvedDueDate: rescheduledDueDate
-                )
-            } catch {
-                errorPointer?.pointee = error as NSError
-                return nil
-            }
-        }
-
-        guard let payload = payload as? [String: Any] else {
-            return OverdueChorePenaltyProcessingResult(didProcess: false, appliedPenalty: 0, resolvedDueDate: nil)
-        }
-
-        return OverdueChorePenaltyProcessingResult(
-            didProcess: payload["didProcess"] as? Bool ?? false,
-            appliedPenalty: payload["appliedPenalty"] as? Int ?? 0,
-            resolvedDueDate: (payload["resolvedDueDate"] as? Timestamp)?.dateValue()
+        return OverdueChoreProcessingSummary(
+            didProcessAny: data["didProcessAny"] as? Bool ?? false,
+            processedCount: decodeInteger(data["processedCount"]) ?? 0
         )
+#else
+        throw NSError(
+            domain: "FirebaseFirestoreService",
+            code: -1,
+            userInfo: [NSLocalizedDescriptionKey: "Firebase Functions is unavailable for overdue processing."]
+        )
+#endif
     }
 
     func fetchSubmissions(familyId: String) async throws -> [Submission] {
@@ -3340,119 +3200,111 @@ final class MockFirestoreService: FirestoreService {
         storedHistoryByFamily[familyId] = history
     }
 
-    func processOverdueChorePenalty(
+    func processOverdueChores(
         familyId: String,
-        choreId: UUID,
-        kidId: String,
-        expectedDueDate: Date,
-        rescheduledDueDate: Date?
-    ) async throws -> OverdueChorePenaltyProcessingResult {
-        guard !kidId.isEmpty else {
-            throw NSError(
-                domain: "MockFirestoreService",
-                code: 400,
-                userInfo: [NSLocalizedDescriptionKey: "Kid id is required for overdue processing."]
-            )
-        }
-
-        let historyEntryId = overduePenaltyHistoryEntryId(choreId: choreId, kidId: kidId, dueDate: expectedDueDate)
-        let today = Calendar.current.startOfDay(for: Date())
-        let historyAlreadyRecorded = storedHistoryByFamily[familyId]?.contains(where: { $0.id == historyEntryId }) == true
-
+        scope: OverdueProcessingScope
+    ) async throws -> OverdueChoreProcessingSummary {
         guard var snapshot = storedFamilyData[familyId] else {
-            return OverdueChorePenaltyProcessingResult(didProcess: false, appliedPenalty: 0, resolvedDueDate: nil)
-        }
-        guard let choreIndex = snapshot.chores.firstIndex(where: { $0.id == choreId }) else {
-            return OverdueChorePenaltyProcessingResult(didProcess: false, appliedPenalty: 0, resolvedDueDate: nil)
+            return .empty
         }
 
-        var chore = snapshot.chores[choreIndex]
-        let currentDueDate = chore.dueDate(for: kidId)
+        let today = Calendar.current.startOfDay(for: Date())
+        var processedCount = 0
+        var history = storedHistoryByFamily[familyId] ?? []
+        let submissions = storedSubmissionsByFamily[familyId] ?? []
 
-        if historyAlreadyRecorded {
-            if currentDueDate == expectedDueDate,
-               Calendar.current.startOfDay(for: expectedDueDate) < today {
-                if let rescheduledDueDate {
-                    chore.setDueDate(rescheduledDueDate, for: kidId)
-                } else {
-                    chore.removeAssignee(kidId)
+        for index in snapshot.chores.indices.reversed() {
+            var chore = snapshot.chores[index]
+            if chore.paused { continue }
+
+            let overdueAssignees = chore.assignees.filter {
+                scope.includes($0.userId) && Calendar.current.startOfDay(for: $0.dueDate) < today
+            }
+            guard !overdueAssignees.isEmpty else { continue }
+
+            for assignee in overdueAssignees {
+                let expectedDueDate = assignee.dueDate
+                guard let currentDueDate = chore.dueDate(for: assignee.userId),
+                      currentDueDate == expectedDueDate,
+                      Calendar.current.startOfDay(for: currentDueDate) < today else {
+                    continue
                 }
 
-                if chore.frequency == .once, chore.assignees.isEmpty {
-                    snapshot.chores.remove(at: choreIndex)
-                } else {
-                    snapshot.chores[choreIndex] = chore
-                }
-                storedFamilyData[familyId] = snapshot
-
-                return OverdueChorePenaltyProcessingResult(
-                    didProcess: false,
-                    appliedPenalty: 0,
-                    resolvedDueDate: rescheduledDueDate
+                let historyEntryId = overduePenaltyHistoryEntryId(
+                    choreId: chore.id,
+                    kidId: assignee.userId,
+                    dueDate: expectedDueDate
                 )
+                let resolvedDueDate: Date? = switch chore.frequency {
+                case .once:
+                    nil
+                case .daily, .weekly, .monthly:
+                    nextStoredDueDate(for: chore.frequency, from: expectedDueDate, asOf: today)
+                }
+                let hasPendingSubmissionForDueDate = hasPendingChoreSubmission(
+                    in: submissions,
+                    kidId: assignee.userId,
+                    choreId: chore.id,
+                    dueDate: expectedDueDate
+                )
+
+                if hasPendingSubmissionForDueDate {
+                    if let resolvedDueDate {
+                        chore.setDueDate(resolvedDueDate, for: assignee.userId)
+                        processedCount += 1
+                    }
+                    continue
+                }
+
+                if history.contains(where: { $0.id == historyEntryId }) {
+                    if let resolvedDueDate {
+                        chore.setDueDate(resolvedDueDate, for: assignee.userId)
+                    } else {
+                        chore.removeAssignee(assignee.userId)
+                    }
+                    processedCount += 1
+                    continue
+                }
+
+                let appliedPenalty = try await updateKidStars(
+                    kidId: assignee.userId,
+                    delta: -chore.punishmentStars,
+                    familyId: familyId
+                )
+
+                let entry = HistoryEntry(
+                    id: historyEntryId,
+                    type: .choreMissed,
+                    kidId: assignee.userId,
+                    title: chore.name,
+                    icon: chore.icon,
+                    amount: appliedPenalty,
+                    choreId: chore.id,
+                    assignmentDueDate: expectedDueDate,
+                    note: overduePenaltyHistoryNote(for: expectedDueDate)
+                )
+                history.append(entry)
+
+                if let resolvedDueDate {
+                    chore.setDueDate(resolvedDueDate, for: assignee.userId)
+                } else {
+                    chore.removeAssignee(assignee.userId)
+                }
+                processedCount += 1
             }
 
-            return OverdueChorePenaltyProcessingResult(
-                didProcess: false,
-                appliedPenalty: 0,
-                resolvedDueDate: currentDueDate
-            )
+            if chore.frequency == .once, chore.assignees.isEmpty {
+                snapshot.chores.remove(at: index)
+            } else {
+                snapshot.chores[index] = chore
+            }
         }
 
-        guard let currentDueDate, currentDueDate == expectedDueDate else {
-            return OverdueChorePenaltyProcessingResult(
-                didProcess: false,
-                appliedPenalty: 0,
-                resolvedDueDate: currentDueDate
-            )
-        }
-
-        guard Calendar.current.startOfDay(for: currentDueDate) < today else {
-            return OverdueChorePenaltyProcessingResult(
-                didProcess: false,
-                appliedPenalty: 0,
-                resolvedDueDate: currentDueDate
-            )
-        }
-
-        let appliedPenalty = try await updateKidStars(
-            kidId: kidId,
-            delta: -chore.punishmentStars,
-            familyId: familyId
-        )
-
-        let entry = HistoryEntry(
-            id: historyEntryId,
-            type: .choreMissed,
-            kidId: kidId,
-            title: chore.name,
-            icon: chore.icon,
-            amount: appliedPenalty,
-            choreId: chore.id,
-            assignmentDueDate: expectedDueDate,
-            note: overduePenaltyHistoryNote(for: expectedDueDate)
-        )
-        var history = storedHistoryByFamily[familyId] ?? []
-        history.append(entry)
-        storedHistoryByFamily[familyId] = history
-
-        if let rescheduledDueDate {
-            chore.setDueDate(rescheduledDueDate, for: kidId)
-        } else {
-            chore.removeAssignee(kidId)
-        }
-
-        if chore.frequency == .once, chore.assignees.isEmpty {
-            snapshot.chores.remove(at: choreIndex)
-        } else {
-            snapshot.chores[choreIndex] = chore
-        }
         storedFamilyData[familyId] = snapshot
-
-        return OverdueChorePenaltyProcessingResult(
-            didProcess: true,
-            appliedPenalty: appliedPenalty,
-            resolvedDueDate: rescheduledDueDate
+        storedHistoryByFamily[familyId] = history
+        return OverdueChoreProcessingSummary(
+            didProcessAny: processedCount > 0,
+            processedCount: processedCount
         )
     }
 
@@ -3512,10 +3364,18 @@ final class MockFirestoreService: FirestoreService {
                         familyId: familyId,
                         choreId: choreId,
                         approvedKidId: submission.kidUid,
+                        submittedDueDate: submission.assignmentDueDate,
                         asOf: now
                     )
                 }
                 amount = try await updateKidStars(kidId: submission.kidUid, delta: stars, familyId: familyId)
+            } else if status == .rejected {
+                try await applyStoredRejectedChorePenalty(
+                    familyId: familyId,
+                    submission: submission,
+                    chore: currentChore,
+                    rejectionReason: rejectionReason
+                )
             }
             entryIcon = currentChore?.icon
             if status == .approved {
@@ -3754,10 +3614,53 @@ final class MockFirestoreService: FirestoreService {
         return palette.randomElement() ?? "#4F46E5"
     }
 
+    private func applyStoredRejectedChorePenalty(
+        familyId: String,
+        submission: Submission,
+        chore: Chore?,
+        rejectionReason: String?
+    ) async throws {
+        guard let chore,
+              let choreId = submission.choreId,
+              let dueDate = submission.assignmentDueDate else {
+            return
+        }
+
+        let historyEntryId = overduePenaltyHistoryEntryId(
+            choreId: choreId,
+            kidId: submission.kidUid,
+            dueDate: dueDate
+        )
+        var history = storedHistoryByFamily[familyId] ?? []
+        guard !history.contains(where: { $0.id == historyEntryId }) else { return }
+
+        let appliedPenalty = try await updateKidStars(
+            kidId: submission.kidUid,
+            delta: -chore.punishmentStars,
+            familyId: familyId
+        )
+
+        history.append(
+            HistoryEntry(
+                id: historyEntryId,
+                type: .choreMissed,
+                kidId: submission.kidUid,
+                title: chore.name,
+                icon: chore.icon,
+                amount: appliedPenalty,
+                choreId: choreId,
+                assignmentDueDate: dueDate,
+                note: rejectionReason ?? rejectedChorePenaltyNote(for: dueDate)
+            )
+        )
+        storedHistoryByFamily[familyId] = history
+    }
+
     private func advanceStoredApprovedChore(
         familyId: String,
         choreId: UUID,
         approvedKidId: String,
+        submittedDueDate: Date?,
         asOf now: Date
     ) -> Date? {
         guard var snapshot = storedFamilyData[familyId],
@@ -3767,22 +3670,25 @@ final class MockFirestoreService: FirestoreService {
 
         var chore = snapshot.chores[index]
         let approvedDueDate = chore.dueDate(for: approvedKidId)
+        let recordedDueDate = submittedDueDate ?? approvedDueDate
         switch chore.frequency {
         case .once:
             chore.removeAssignee(approvedKidId)
             chore.paused = false
         case .daily, .weekly, .monthly:
-            let currentDueDate = approvedDueDate ?? chore.dueDate
-            chore.setDueDate(
-                nextStoredDueDate(for: chore.frequency, from: currentDueDate, asOf: now),
-                for: approvedKidId
-            )
+            if let currentDueDate = approvedDueDate,
+               submittedDueDate == nil || currentDueDate == submittedDueDate {
+                chore.setDueDate(
+                    nextStoredDueDate(for: chore.frequency, from: currentDueDate, asOf: now),
+                    for: approvedKidId
+                )
+            }
             chore.paused = false
         }
 
         snapshot.chores[index] = chore
         storedFamilyData[familyId] = snapshot
-        return approvedDueDate
+        return recordedDueDate
     }
 
     private func nextStoredDueDate(for frequency: Chore.Frequency, from current: Date, asOf now: Date) -> Date {
@@ -3808,7 +3714,7 @@ final class MockFirestoreService: FirestoreService {
         candidate = advance(candidate)
         guard candidate != current else { return current }
 
-        while calendar.startOfDay(for: candidate) <= today {
+        while calendar.startOfDay(for: candidate) < today {
             let advanced = advance(candidate)
             guard advanced != candidate else { return candidate }
             candidate = advanced

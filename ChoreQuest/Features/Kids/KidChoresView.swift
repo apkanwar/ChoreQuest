@@ -13,7 +13,7 @@ struct KidChoresView: View {
     @State private var isPresentingFeedback = false
     @State private var isPresentingSettings = false
     @State private var showsFeedbackConfirmation = false
-    @State private var submittedChoreIDs: Set<UUID> = []
+    @State private var submittedChoreCycles: Set<ChoreSubmissionCycle> = []
     @State private var isRefreshingSubmissions = false
 
     private let submissionsRefresh = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
@@ -114,11 +114,16 @@ private extension KidChoresView {
                     chore: assignment.chore,
                     dueDate: assignment.dueDate,
                     isSubmitting: uploadingChoreId == assignment.chore.id,
-                    isSubmitted: submittedChoreIDs.contains(assignment.chore.id),
+                    isSubmitted: submittedChoreCycles.contains(
+                        ChoreSubmissionCycle(
+                            choreId: assignment.chore.id,
+                            dueDate: assignment.dueDate
+                        )
+                    ),
                     canSubmit: canSubmit,
                     bonusLabel: bonusLabel(for: assignment.chore, dueDate: assignment.dueDate, canSubmit: canSubmit)
                 ) { data in
-                    Task { await submit(chore: assignment.chore, with: data) }
+                    Task { await submit(chore: assignment.chore, dueDate: assignment.dueDate, with: data) }
                 }
             }
         }
@@ -182,22 +187,23 @@ private extension KidChoresView {
             await MainActor.run { self.isRefreshingSubmissions = false }
             return
         }
-        let previousPendingChoreIDs = await MainActor.run { self.submittedChoreIDs }
-        let refreshedPendingChoreIDs = await session.refreshKidPendingChoreIDs(
-            previousPendingChoreIDs: previousPendingChoreIDs
+        let previousPendingChoreCycles = await MainActor.run { self.submittedChoreCycles }
+        let refreshedPendingChoreCycles = await session.refreshKidPendingChoreCycles(
+            previousPendingChoreCycles: previousPendingChoreCycles
         )
         await MainActor.run {
-            self.submittedChoreIDs = refreshedPendingChoreIDs
+            self.submittedChoreCycles = refreshedPendingChoreCycles
             self.isRefreshingSubmissions = false
         }
     }
 
-    func submit(chore: Chore, with photoData: Data) async {
+    func submit(chore: Chore, dueDate: Date, with photoData: Data) async {
         guard let profile = session.profile, profile.familyId != nil else { return }
         await MainActor.run { self.uploadingChoreId = chore.id }
         let didSubmit = await session.submitChoreEvidence(chore: chore, photoData: photoData)
         if didSubmit {
-            _ = await MainActor.run { self.submittedChoreIDs.insert(chore.id) }
+            let cycle = ChoreSubmissionCycle(choreId: chore.id, dueDate: dueDate)
+            _ = await MainActor.run { self.submittedChoreCycles.insert(cycle) }
         }
         await refreshSubmitted()
         await MainActor.run {

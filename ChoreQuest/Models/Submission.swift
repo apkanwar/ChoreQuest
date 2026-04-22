@@ -102,7 +102,25 @@ struct Submission: Identifiable, Hashable, Codable {
     }
 }
 
+struct ChoreSubmissionCycle: Hashable {
+    let choreId: UUID
+    let dueDate: Date
+}
+
 extension Submission {
+    var choreSubmissionCycle: ChoreSubmissionCycle? {
+        guard type == .chore,
+              let choreId,
+              let assignmentDueDate else {
+            return nil
+        }
+
+        return ChoreSubmissionCycle(
+            choreId: choreId,
+            dueDate: assignmentDueDate
+        )
+    }
+
     var isGiftCardReward: Bool {
         type == .reward && rewardKind == .giftCard && giftCardConfig != nil
     }

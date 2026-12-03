@@ -424,6 +424,8 @@ final class FirebaseAuthService: AuthService {
 
 #endif
 
+// Debug builds only (previews and unit tests).
+#if DEBUG
 final class MockAuthService: AuthService {
     private(set) var currentUser: AuthenticatedUser?
     private var storedEmailUsers: [String: (password: String, user: AuthenticatedUser)] = [:]
@@ -475,3 +477,4 @@ final class MockAuthService: AuthService {
         currentUser = nil
     }
 }
+#endif

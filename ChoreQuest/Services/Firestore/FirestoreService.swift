@@ -2,9 +2,11 @@ import CryptoKit
 import Foundation
 import OSLog
 
+#if DEBUG
 private let mockGiftBitReplenishThresholdMinor = 10_000
 private let mockGiftBitReplenishAmountMinor = 25_000
 private let mockGiftBitMaximumAvailableFundsMinor = 35_000
+#endif
 private let firestoreWalletLogger = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "ChoreQuest",
     category: "WalletFirestore"
@@ -2369,7 +2371,9 @@ final class FirebaseFirestoreService: FirestoreService {
 }
 #endif
 
-// Make MockFirestoreService always available so previews/tests can use it even when FirebaseFirestore is present.
+// In-memory FirestoreService for previews and unit tests. Debug builds only, so it (and its
+// test Stripe/Giftbit values) never ships in the App Store build.
+#if DEBUG
 final class MockFirestoreService: FirestoreService {
     struct FeedbackSubmission: Equatable {
         let id: String
@@ -3795,3 +3799,4 @@ final class MockFirestoreService: FirestoreService {
         // Placeholder for parity with the Firebase-backed service.
     }
 }
+#endif

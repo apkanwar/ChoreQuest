@@ -72,6 +72,8 @@ struct FirebaseStorageService: StorageService {
 
 #endif
 
+// Debug builds only (previews and unit tests).
+#if DEBUG
 struct MockStorageService: StorageService {
     func upload(data: Data, to path: String, contentType: String?) async throws -> URL {
         let tempURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(path)
@@ -85,3 +87,4 @@ struct MockStorageService: StorageService {
         try? FileManager.default.removeItem(at: tempURL)
     }
 }
+#endif

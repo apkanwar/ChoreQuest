@@ -21,6 +21,12 @@ import StripePaymentSheet
 struct ChoreQuestApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var inAppBrowser = InAppBrowserCoordinator()
+
+    /// True while Xcode's unit tests run inside this app. The tests use mock services, so the
+    /// real app UI (which signs in and reads the production Firebase project) isn't started.
+    /// UI tests launch the app as a separate process without this variable, so they're unaffected.
+    private static let isRunningUnitTests =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     
     init() {
         configureFirebase()
@@ -28,26 +34,34 @@ struct ChoreQuestApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .preferredColorScheme(.light)
-                .environment(
-                    \.openURL,
-                    OpenURLAction { url in
-                        inAppBrowser.open(url)
-                    }
-                )
-                .onOpenURL { url in
-#if canImport(StripePaymentSheet)
-                    _ = StripeAPI.handleURLCallback(with: url)
-#endif
-                }
-            #if canImport(UIKit) && canImport(SafariServices)
-                .sheet(item: $inAppBrowser.presentedLink) { link in
-                    InAppBrowserView(url: link.url)
-                        .ignoresSafeArea()
-                }
-            #endif
+            if Self.isRunningUnitTests {
+                Color.clear
+            } else {
+                appContent
+            }
         }
+    }
+
+    private var appContent: some View {
+        ContentView()
+            .preferredColorScheme(.light)
+            .environment(
+                \.openURL,
+                OpenURLAction { url in
+                    inAppBrowser.open(url)
+                }
+            )
+            .onOpenURL { url in
+#if canImport(StripePaymentSheet)
+                _ = StripeAPI.handleURLCallback(with: url)
+#endif
+            }
+        #if canImport(UIKit) && canImport(SafariServices)
+            .sheet(item: $inAppBrowser.presentedLink) { link in
+                InAppBrowserView(url: link.url)
+                    .ignoresSafeArea()
+            }
+        #endif
     }
 }
 

@@ -39,6 +39,8 @@ struct FirebaseStorageService: StorageService {
         let reference = storage.reference(withPath: path)
         let metadata = StorageMetadata()
         if let contentType { metadata.contentType = contentType }
+        // Each upload goes to its own path and is never changed, so devices may keep it.
+        metadata.cacheControl = "private, max-age=31536000, immutable"
         _ = try await reference.putDataAsync(data, metadata: metadata)
         return try await reference.downloadURL()
     }

@@ -88,7 +88,7 @@ struct ParentHistoryView: View {
                 NavigationStack {
                     VStack {
                         if let url = selectedPhotoURL {
-                            AsyncImage(url: url) { image in
+                            CachedAsyncImage(url: url) { image in
                                 image.resizable().scaledToFit()
                             } placeholder: {
                                 ProgressView()
@@ -628,7 +628,7 @@ private struct SubmissionRowView: View {
     @ViewBuilder
     private var submissionMedia: some View {
         if let urlString = sub.photoURL, let url = URL(string: urlString) {
-            AsyncImage(url: url) { image in
+            CachedAsyncImage(url: url) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 ProgressView()

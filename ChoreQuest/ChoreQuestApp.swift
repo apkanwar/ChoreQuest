@@ -70,6 +70,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        // The default shared cache (512 KB memory / 10 MB disk) is too small to keep
+        // remote images such as gift card logos, so AsyncImage downloaded them repeatedly.
+        URLCache.shared = URLCache(memoryCapacity: 20 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024)
         return true
     }
 

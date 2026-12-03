@@ -23,7 +23,7 @@ struct ParentSubmissionsReviewView: View {
                     Section {
                         HStack(alignment: .top, spacing: 12) {
                             if let urlString = sub.photoURL, let url = URL(string: urlString) {
-                                AsyncImage(url: url) { image in
+                                CachedAsyncImage(url: url) { image in
                                     image.resizable().scaledToFill()
                                 } placeholder: {
                                     ProgressView()

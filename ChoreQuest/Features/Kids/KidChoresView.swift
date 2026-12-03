@@ -294,7 +294,7 @@ private struct KidChoreRow: View {
                 source: source,
                 onImagePicked: { image in
                     selectedSource = nil
-                    guard let data = image.jpegData(compressionQuality: 0.85) ?? image.pngData() else {
+                    guard let data = image.preparedForUpload() ?? image.pngData() else {
                         sourceErrorMessage = "Could not read selected photo."
                         return
                     }

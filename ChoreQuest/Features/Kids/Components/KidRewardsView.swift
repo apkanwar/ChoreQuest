@@ -347,8 +347,9 @@ private struct KidRewardTile: View {
                     }
                     .foregroundStyle(.secondary)
                 }
-
-                Spacer()
+                // Take all the leftover width so names and pills only wrap when they don't fit.
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
             }
 
             Button(action: onRedeem) {

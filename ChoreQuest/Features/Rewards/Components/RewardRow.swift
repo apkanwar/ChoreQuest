@@ -43,8 +43,10 @@ struct RewardRow: View {
 
                 rewardCost
             }
-
-            Spacer()
+            // Take all the leftover width (as ChoreRow does). With a Spacer here the HStack split
+            // the width between the two, so some names and pills wrapped despite free space.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)
 
             if !isSelecting {
                 Image(systemName: "chevron.right")

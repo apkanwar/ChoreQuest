@@ -78,15 +78,10 @@ struct AboutView: View {
 
             Section("Support") {
                 if let mailURL = LegalLinks.supportMailURL {
-                    Button {
+                    Button("Contact Support") {
                         openURL(mailURL)
-                    } label: {
-                        LabeledContent("Contact Support", value: LegalLinks.supportEmail)
                     }
                 }
-                Text("Published by RezPoint Inc., Ontario, Canada.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
         }
         .navigationTitle("About")

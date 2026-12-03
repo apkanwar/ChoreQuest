@@ -211,29 +211,12 @@ private extension SettingsView {
     }
 
     var aboutSection: some View {
-        Section("About") {
+        // Privacy Policy, Terms of Use, Acknowledgements and Contact Support live in About.
+        Section {
             NavigationLink {
                 AboutView()
             } label: {
                 Label("About", systemImage: "info.circle")
-            }
-            NavigationLink {
-                AcknowledgementsView()
-            } label: {
-                Label("Acknowledgements", systemImage: "heart.text.square")
-            }
-            Link(destination: LegalLinks.privacyPolicy) {
-                Label("Privacy Policy", systemImage: "hand.raised")
-            }
-            if let termsOfUse = LegalLinks.termsOfUse {
-                Link(destination: termsOfUse) {
-                    Label("Terms of Use", systemImage: "doc.text")
-                }
-            }
-            if let mailURL = LegalLinks.supportMailURL {
-                Link(destination: mailURL) {
-                    Label("Contact Support", systemImage: "envelope")
-                }
             }
         }
     }

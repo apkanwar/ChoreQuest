@@ -102,7 +102,7 @@ struct Submission: Identifiable, Hashable, Codable {
     }
 }
 
-struct ChoreSubmissionCycle: Hashable {
+nonisolated struct ChoreSubmissionCycle: Hashable, Sendable {
     let choreId: UUID
     let dueDate: Date
 }

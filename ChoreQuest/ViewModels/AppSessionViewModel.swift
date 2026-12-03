@@ -113,7 +113,7 @@ final class AppSessionViewModel: ObservableObject {
         familyViewModel: FamilyViewModel,
         choresViewModel: ChoresViewModel,
         rewardsViewModel: RewardsViewModel,
-        pushService: PushNotificationService = .shared,
+        pushService: PushNotificationService? = nil,
         shouldBootstrapOnInit: Bool = true,
         shouldProcessOverdueChoresAutomatically: Bool = true
     ) {
@@ -137,7 +137,7 @@ final class AppSessionViewModel: ObservableObject {
         familyViewModel: FamilyViewModel,
         choresViewModel: ChoresViewModel,
         rewardsViewModel: RewardsViewModel,
-        pushService: PushNotificationService = .shared,
+        pushService: PushNotificationService? = nil,
         shouldBootstrapOnInit: Bool = true,
         shouldProcessOverdueChoresAutomatically: Bool = true
     ) {
@@ -147,7 +147,9 @@ final class AppSessionViewModel: ObservableObject {
         self.familyViewModel = familyViewModel
         self.choresViewModel = choresViewModel
         self.rewardsViewModel = rewardsViewModel
-        self.pushService = pushService
+        // Resolved here rather than as a default argument: default arguments are evaluated
+        // outside the main actor, and PushNotificationService.shared is main-actor isolated.
+        self.pushService = pushService ?? .shared
         self.shouldBootstrapOnInit = shouldBootstrapOnInit
         self.shouldProcessOverdueChoresAutomatically = shouldProcessOverdueChoresAutomatically
         if shouldBootstrapOnInit {
@@ -723,7 +725,7 @@ final class AppSessionViewModel: ObservableObject {
                 reversedByUid: profile.id
             )
             success = true
-            await reopenChoreIfNeeded(for: entry)
+            reopenChoreIfNeeded(for: entry)
             await MainActor.run {
                 let kidName = self.familyViewModel.kids.first(where: { $0.id == entry.kidId })?.name ?? "Kid"
                 if delta > 0 {

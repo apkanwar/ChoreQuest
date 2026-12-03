@@ -1861,8 +1861,8 @@ struct ChoreQuestTests {
         )
 
         #expect(didSubmit == false)
-        let uploadedPaths = await storageService.recordedUploadedPaths()
-        let deletedPaths = await storageService.recordedDeletedPaths()
+        let uploadedPaths = storageService.recordedUploadedPaths()
+        let deletedPaths = storageService.recordedDeletedPaths()
         #expect(uploadedPaths.count == 1)
         #expect(deletedPaths == uploadedPaths)
 
@@ -3159,6 +3159,7 @@ struct ChoreQuestTests {
     }
 }
 
+@MainActor
 private struct GiftCardFixture {
     let service: MockFirestoreService
     let family: Family
@@ -3282,7 +3283,7 @@ private struct ParentSessionFixture {
         let storedParent = try #require(await service.fetchUserProfile(uid: parent.id))
         let familyId = try #require(storedParent.familyId)
         let snapshot = try await service.fetchFamilySnapshot(familyId: familyId)
-        await session.installParentSessionForTesting(profile: storedParent, snapshot: snapshot)
+        session.installParentSessionForTesting(profile: storedParent, snapshot: snapshot)
         return ParentSessionFixture(
             session: session,
             familyViewModel: familyViewModel,
@@ -3300,7 +3301,7 @@ private struct KidSessionFixture {
     static func make(
         kid: UserProfile,
         service: MockFirestoreService,
-        storageService: StorageService = MockStorageService(),
+        storageService: StorageService? = nil,
         shouldProcessOverdueChoresAutomatically: Bool = false
     ) async throws -> KidSessionFixture {
         let familyViewModel = FamilyViewModel()
@@ -3316,7 +3317,7 @@ private struct KidSessionFixture {
         let session = AppSessionViewModel(
             authService: authService,
             firestoreService: service,
-            storageService: storageService,
+            storageService: storageService ?? MockStorageService(),
             familyViewModel: familyViewModel,
             choresViewModel: choresViewModel,
             rewardsViewModel: rewardsViewModel,
@@ -3337,7 +3338,8 @@ private struct KidSessionFixture {
     }
 }
 
-private actor TrackingStorageService: StorageService {
+@MainActor
+private final class TrackingStorageService: StorageService {
     private(set) var uploadedPaths: [String] = []
     private(set) var deletedPaths: [String] = []
 

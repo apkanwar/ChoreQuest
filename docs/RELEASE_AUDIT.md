@@ -91,7 +91,7 @@ Priority key: **Blocker** = must fix before any (re)release; **High** = before n
 
 ### Privacy
 
-**P-1 · Privacy policy does not match the app — NEEDS ATTENTION · High**
+**P-1 · Privacy policy does not match the app — REWRITTEN (site branch `claude/questnest-legal-pages`, pending merge) · High until live**
 - *Missing:* children's chore **photos**, kids' names, push tokens, feedback messages, gift card codes, retention periods, access/correction rights (PIPEDA Principles 4.9), where data is stored (Google/Stripe, likely US — cross-border notice), a named privacy contact/officer, how to withdraw consent.
 - *Inaccurate:* lists "analytics/diagnostics" (none are linked); says deletion is by email (an in-app delete exists); "if sync is enabled" (always synced); "future advertising" text belongs in a future update, not now.
 - *Action:* Rewrite against the data inventory in §1; then update the App Store privacy "nutrition label" to match `PrivacyInfo.xcprivacy`.
@@ -112,16 +112,16 @@ Priority key: **Blocker** = must fix before any (re)release; **High** = before n
 
 ### Payments & consumer protection
 
-**C-1 · No Terms of Use — NEEDS ATTENTION · High**
+**C-1 · No Terms of Use — WRITTEN (site branch `claude/questnest-legal-pages`, pending merge); app links to /projects/chorequest/terms-of-use · High until live**
 - Needed for wallet funds (non-withdrawable, forfeited on family deletion), gift card fulfillment, eligibility (adults only for wallet), acceptable use, liability, governing law (Ontario). A `LegalLinks.termsOfUse` slot is ready and the UI shows the link once set.
 
-**C-2 · Refund / cancellation policy for wallet top-ups — LEGAL REVIEW · High**
+**C-2 · Refund policy for wallet top-ups — DECIDED: no refunds (stated in Terms §5 and before payment in the app); LEGAL REVIEW recommended for Ontario CPA prepaid/gift card rules · Medium**
 - None published. Forfeiting stored value on family deletion and non-refundability need review under Ontario consumer protection law (and gift card rules). The app now states the forfeiture/non-withdrawable facts before payment (F-5), but does not state a refund policy — add one once decided.
 
-**C-3 · Apple / Roblox gift cards purchased via Stripe — LEGAL REVIEW (platform) · High**
+**C-3 · Apple / Roblox gift cards purchased via Stripe — RISK ACCEPTED by owner (kept in catalog) · Medium**
 - Live `appConfig/giftCardProvider` serves **Apple** and **Roblox** cards. Selling Apple Gift Cards / in-game currency vouchers through a non-IAP payment flow is an App Review 3.1.1 risk. Recommend removing these brands from the server catalog or confirming with App Review.
 
-**C-4 · Sales tax / GST-HST on top-ups and fees — LEGAL REVIEW · Medium**
+**C-4 · Sales tax / GST-HST — DECIDED: small supplier (< $30k over four consecutive quarters), not registered; monitor the threshold · Low**
 - The $0.30 + 10 % gift card fee is a taxable service in many cases; confirm tax registration and receipt obligations with an accountant.
 
 **C-5 · Hard-coded "$" in fee text — NEEDS ATTENTION · Low**

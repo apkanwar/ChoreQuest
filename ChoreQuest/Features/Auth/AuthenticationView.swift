@@ -2,7 +2,6 @@ import SwiftUI
 
 struct AuthenticationView: View {
     @EnvironmentObject private var session: AppSessionViewModel
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(spacing: 32) {
@@ -70,17 +69,12 @@ struct AuthenticationView: View {
                         .padding(.top, 4)
                 }
 
-                HStack(spacing: 4) {
-                    Text("Learn how we handle your data in our")
-                        .foregroundStyle(.secondary)
-                    Button("Privacy Policy") {
-                        openURL(LegalLinks.privacyPolicy)
-                    }
-                        .fontWeight(.semibold)
-                }
-                .font(.footnote)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
+                Text(LegalLinks.signInNotice)
+                    .foregroundStyle(.secondary)
+                    .tint(.primary)
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
             }
 
             Spacer()

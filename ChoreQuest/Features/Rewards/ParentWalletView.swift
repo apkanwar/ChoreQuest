@@ -673,5 +673,5 @@ struct WalletTopUpSheet: View {
 
 /// Shown wherever a parent adds money to the family wallet, before payment.
 enum WalletDisclosure {
-    static let text = "Payments are processed securely by Stripe. Wallet funds can only be used for gift card rewards in QuestNest, cannot be withdrawn as cash, and are lost if the family is deleted."
+    static let text = "Top-ups are final and non-refundable. Payments are processed securely by Stripe. Wallet funds can only be used for gift card rewards in QuestNest, cannot be withdrawn as cash, and are lost if the family is deleted."
 }

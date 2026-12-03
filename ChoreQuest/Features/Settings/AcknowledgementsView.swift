@@ -36,12 +36,6 @@ struct AcknowledgementsView: View {
             } footer: {
                 Text("QuestNest uses the open-source software listed above. Tap a package to read its license.")
             }
-
-            Section {
-                LabeledContent("Icons", value: "Icons8")
-            } header: {
-                Text("Other Credits")
-            }
         }
         .navigationTitle("Acknowledgements")
         .navigationBarTitleDisplayMode(.inline)

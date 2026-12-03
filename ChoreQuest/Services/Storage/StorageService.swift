@@ -17,6 +17,15 @@ enum StorageError: LocalizedError {
 protocol StorageService {
     func upload(data: Data, to path: String, contentType: String?) async throws -> URL
     func delete(path: String) async throws
+    /// Downloads a file through the Storage SDK, so the Storage security rules decide
+    /// who may read it (unlike a download URL, which works for anyone who has it).
+    func data(at path: String, maxSize: Int64) async throws -> Data
+}
+
+extension StorageService {
+    func data(at path: String, maxSize: Int64) async throws -> Data {
+        throw StorageError.notConfigured
+    }
 }
 
 struct StorageServiceFactory {
@@ -43,6 +52,10 @@ struct FirebaseStorageService: StorageService {
         metadata.cacheControl = "private, max-age=31536000, immutable"
         _ = try await reference.putDataAsync(data, metadata: metadata)
         return try await reference.downloadURL()
+    }
+
+    func data(at path: String, maxSize: Int64) async throws -> Data {
+        try await storage.reference(withPath: path).data(maxSize: maxSize)
     }
 
     func delete(path: String) async throws {
@@ -85,6 +98,10 @@ struct MockStorageService: StorageService {
     func delete(path: String) async throws {
         let tempURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(path)
         try? FileManager.default.removeItem(at: tempURL)
+    }
+
+    func data(at path: String, maxSize: Int64) async throws -> Data {
+        try Data(contentsOf: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(path))
     }
 }
 #endif

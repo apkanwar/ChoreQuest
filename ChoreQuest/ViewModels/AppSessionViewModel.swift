@@ -596,9 +596,10 @@ final class AppSessionViewModel: ObservableObject {
                 submissionDate: submittedAt
             )
             let submissionId = UUID()
-            let fileName = "evidence-\(submissionId.uuidString).jpg"
-            let storagePath = "families/\(familyId)/submissions/\(submissionId.uuidString)/\(fileName)"
-            let downloadURL = try await storageService.upload(data: photoData, to: storagePath, contentType: "image/jpeg")
+            let storagePath = SubmissionPhoto.storagePath(familyId: familyId, submissionId: submissionId)
+            // Only the storage path is saved, not the download URL: a download URL works for
+            // anyone who has it, while loading by path is checked by the Storage rules.
+            _ = try await storageService.upload(data: photoData, to: storagePath, contentType: "image/jpeg")
 
             do {
                 let submission = Submission(
@@ -612,8 +613,7 @@ final class AppSessionViewModel: ObservableObject {
                     baseRewardStars: baseRewardStars,
                     bonusStars: bonusStars,
                     rewardStars: baseRewardStars + bonusStars,
-                    storagePath: storagePath,
-                    photoURL: downloadURL.absoluteString
+                    storagePath: storagePath
                 )
                 try await firestoreService.createSubmission(submission, familyId: familyId)
             } catch {

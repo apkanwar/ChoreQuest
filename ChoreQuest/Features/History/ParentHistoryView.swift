@@ -33,8 +33,7 @@ struct ParentHistoryView: View {
 
     @State private var submissions: [Submission] = []
 
-    @State private var selectedPhotoURL: URL?
-    @State private var isShowingPhoto = false
+    @State private var selectedPhoto: SubmissionPhoto?
     @State private var entryPendingReversal: HistoryEntry?
     @State private var showReversalAlert = false
     @State private var showToast = false
@@ -84,22 +83,26 @@ struct ParentHistoryView: View {
             } message: {
                 Text(session.errorMessage ?? "Unknown error")
             }
-            .sheet(isPresented: $isShowingPhoto) {
+            .sheet(item: $selectedPhoto) { photo in
                 NavigationStack {
                     VStack {
-                        if let url = selectedPhotoURL {
-                            CachedAsyncImage(url: url) { image in
-                                image.resizable().scaledToFit()
-                            } placeholder: {
-                                ProgressView()
-                            }
-                            .padding()
+                        SubmissionPhotoView(photo: photo) { image in
+                            image.resizable().scaledToFit()
+                        } placeholder: {
+                            ProgressView()
+                        } failure: {
+                            ContentUnavailableView(
+                                "Photo Unavailable",
+                                systemImage: "photo",
+                                description: Text("This photo may have been removed.")
+                            )
                         }
+                        .padding()
                     }
                     .navigationTitle("Submission Photo")
                     .toolbar {
                         ToolbarItem(placement: .primaryAction) {
-                            Button("Close") { isShowingPhoto = false }
+                            Button("Close") { selectedPhoto = nil }
                         }
                     }
                 }
@@ -216,10 +219,7 @@ private extension ParentHistoryView {
                             onApprove: { approve(sub) },
                             onReject: { reject(sub) },
                             onTapPhoto: {
-                                if let urlString = sub.photoURL, let url = URL(string: urlString) {
-                                    selectedPhotoURL = url
-                                    isShowingPhoto = true
-                                }
+                                selectedPhoto = sub.photo
                             }
                         )
                     }
@@ -252,11 +252,9 @@ private extension ParentHistoryView {
                                 decidedByName: reviewerName(for: entry.decidedByUid),
                                 entryImageURL: rewardImageURL(for: entry),
                                 giftCardValueText: rewardGiftCardValue(for: entry),
+                                hasPhoto: entry.photo(familyId: session.currentFamily?.id) != nil,
                                 onTapPhoto: {
-                                    if let urlString = entry.photoURL, let url = URL(string: urlString) {
-                                        selectedPhotoURL = url
-                                        isShowingPhoto = true
-                                    }
+                                    selectedPhoto = entry.photo(familyId: session.currentFamily?.id)
                                 },
                                 onReversePenalty: canReverse(entry) ? {
                                     entryPendingReversal = entry
@@ -627,8 +625,8 @@ private struct SubmissionRowView: View {
 
     @ViewBuilder
     private var submissionMedia: some View {
-        if let urlString = sub.photoURL, let url = URL(string: urlString) {
-            CachedAsyncImage(url: url) { image in
+        if let photo = sub.photo {
+            SubmissionPhotoView(photo: photo) { image in
                 image.resizable().scaledToFill()
             } placeholder: {
                 ProgressView()
@@ -691,6 +689,7 @@ private struct HistoryEntryRowView: View {
     let decidedByName: String?
     let entryImageURL: URL?
     let giftCardValueText: String?
+    let hasPhoto: Bool
     let onTapPhoto: () -> Void
     var onReversePenalty: (() -> Void)? = nil
 
@@ -749,7 +748,7 @@ private struct HistoryEntryRowView: View {
         )
         .contentShape(Rectangle())
         .onTapGesture {
-            guard entry.photoURL != nil else { return }
+            guard hasPhoto else { return }
             onTapPhoto()
         }
     }

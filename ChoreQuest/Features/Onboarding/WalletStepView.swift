@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct ParentOnboardingWalletStepView: View {
+    /// 32 pt at the default text size; follows the user's text size setting.
+    @ScaledMetric(relativeTo: .largeTitle) var balanceFontSize: CGFloat = 32
+
     let currencyCode: String
     let currentBalanceMinor: Int
     let selectedAmountMinor: Int
@@ -46,7 +49,9 @@ private extension ParentOnboardingWalletStepView {
             Text("Current Balance")
                 .font(.headline)
             Text(WalletCurrencyDisplay.string(fromMinor: currentBalanceMinor, currencyCode: currencyCode))
-                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .font(.system(size: balanceFontSize, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
         }
         .appCardStyle()
     }

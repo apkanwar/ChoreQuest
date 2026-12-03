@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct AboutView: View {
+    /// 56 pt at the default text size; follows the user's text size setting.
+    @ScaledMetric(relativeTo: .largeTitle) var fallbackIconSize: CGFloat = 56
+
     @Environment(\.openURL) private var openURL
 
     private var appName: String {
@@ -33,7 +36,7 @@ struct AboutView: View {
                             .padding(.bottom, 4)
                     } else {
                         Image(systemName: "app")
-                            .font(.system(size: 56))
+                            .font(.system(size: fallbackIconSize))
                             .foregroundStyle(.tint)
                             .padding(.bottom, 4)
                     }

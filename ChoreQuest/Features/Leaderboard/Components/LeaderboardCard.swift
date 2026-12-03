@@ -9,6 +9,9 @@ struct LeaderboardItem: Identifiable, Hashable {
 }
 
 struct LeaderboardCard: View {
+    /// 34 pt at the default text size; follows the user's text size setting.
+    @ScaledMetric(relativeTo: .largeTitle) var emptyIconSize: CGFloat = 34
+
     let items: [LeaderboardItem]
 
     var body: some View {
@@ -77,7 +80,7 @@ private extension LeaderboardCard {
     var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "trophy")
-                .font(.system(size: 34))
+                .font(.system(size: emptyIconSize))
                 .foregroundStyle(.secondary)
             Text("No entries yet")
                 .font(.headline)

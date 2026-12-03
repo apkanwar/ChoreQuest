@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct KidsCard: View {
+    /// 34 pt at the default text size; follows the user's text size setting.
+    @ScaledMetric(relativeTo: .largeTitle) var emptyIconSize: CGFloat = 34
+
     let kids: [Kid]
     var onOpen: (Kid) -> Void
 
@@ -28,7 +31,7 @@ private extension KidsCard {
     var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "person.3")
-                .font(.system(size: 34))
+                .font(.system(size: emptyIconSize))
                 .foregroundStyle(.secondary)
             Text("No kids yet")
                 .font(.headline)

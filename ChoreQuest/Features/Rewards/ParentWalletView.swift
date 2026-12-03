@@ -58,6 +58,9 @@ private enum WalletActivityItem: Identifiable {
 }
 
 struct ParentWalletView: View {
+    /// 34 pt at the default text size; follows the user's text size setting.
+    @ScaledMetric(relativeTo: .largeTitle) var balanceFontSize: CGFloat = 34
+
     @EnvironmentObject private var session: AppSessionViewModel
     @Environment(\.dismiss) private var dismiss
 
@@ -111,7 +114,9 @@ private extension ParentWalletView {
         Section {
             VStack(alignment: .leading, spacing: 8) {
                 Text("\(walletAmountString(fromMinor: session.familyWallet.availableMinor, currencyCode: session.familyWallet.currencyCode)) \(session.familyWallet.currencyCode)")
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .font(.system(size: balanceFontSize, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                 Button {
                     isPresentingTopUp = true
                 } label: {

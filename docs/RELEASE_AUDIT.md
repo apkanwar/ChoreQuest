@@ -46,16 +46,16 @@ All tests used **one throwaway email/password account** (`cq-audit-20261203@exam
 
 | Status (findings in §4) | Count | Items |
 |---|---:|---|
-| FIXED | 11 | S-1, S-2, S-5, P-1, C-1, A-3, A-4, I-1, E-2, E-3, E-4 |
+| FIXED | 12 | S-1, S-2, S-5, P-1, C-1, A-3, A-4, X-1, I-1, E-2, E-3, E-4 |
 | PARTLY FIXED | 3 | S-4, S-6, S-8 (rest is server or console work) |
-| NEEDS ATTENTION | 4 | S-7, P-3, C-5, X-1 |
+| NEEDS ATTENTION | 3 | S-7, P-3, C-5 |
 | NOT VERIFIED | 4 | S-3, P-4, A-1, X-2 |
 | LEGAL REVIEW | 5 | P-2, P-5, C-2, A-2, I-2 |
 | DECIDED / RISK ACCEPTED | 2 | C-3, C-4 |
 | PASS | 13 | §4 "PASS" list, plus E-1 |
 | N/A | 8 | §4 "N/A" list |
 
-Code changes on this branch: F-1 … F-16 in §5.
+Code changes on this branch: F-1 … F-17 in §5.
 
 ## 4. Detailed findings (not PASS)
 
@@ -151,7 +151,7 @@ Priority key: **Blocker** = must fix before any (re)release; **High** = before n
 
 ### Accessibility
 
-**X-1 · Dynamic Type — NEEDS ATTENTION · Medium** — ~15 fixed `.font(.system(size:))` uses (e.g. `ParentWalletView.swift:114`, `WalletStepView.swift:49`) don't scale.
+**X-1 · Dynamic Type — FIXED (F-17) · was Medium** — Fixed-size text (wallet balances, kid stats) and decorative icons now use `@ScaledMetric`, unchanged at the default size. Icons inside fixed 44–46 pt buttons/circles stay fixed on purpose. Check the largest accessibility sizes on device (X-2).
 **X-2 · Screen reader / keyboard / contrast testing — NOT VERIFIED** — needs device testing with VoiceOver and a hardware keyboard on iPad (WCAG 2.2 AA as target).
 
 ### Intellectual property
@@ -203,6 +203,7 @@ Cookie banner / web tracking (native app, no web tracking) · ATT prompt (no tra
 | F-14 | Mock services compiled only in Debug; unit tests no longer start the real app session. | `FirestoreService.swift`, `AuthService.swift`, `StorageService.swift`, `ChoreQuestApp.swift` |
 | F-15 | **Private chore photos:** new submissions save only the storage path; photos load through the Storage SDK so the Storage rules apply. Older photos fall back to their saved link. | `SubmissionPhoto.swift`, `SubmissionPhotoView.swift`, `ParentHistoryView.swift`, `ParentSubmissionsReviewView.swift`, `AppSessionViewModel.swift` |
 | F-16 | Version 1.0.0 (build 2026120301); Settings simplified (legal links, support and acknowledgements live in About; support email no longer shown); reward cards no longer wrap names and badges early; Swift concurrency warnings fixed. | `project.pbxproj`, `SettingsView.swift`, `AboutView.swift`, `RewardRow.swift`, `KidRewardsView.swift` |
+| F-17 | Larger text support: wallet balances, kid stat numbers, empty-state icons, the notification bell and the About fallback icon scale with the user's text size (`@ScaledMetric`, same size as before at the default setting); balances shrink to fit on one line. | `ParentWalletView.swift`, `WalletStepView.swift`, `KidProfileSquareCard.swift`, `KidProfileWideCard.swift`, `ChoresCard.swift`, `RewardsCard.swift`, `KidsCard.swift`, `LeaderboardCard.swift`, `NotificationPrimerView.swift`, `AboutView.swift` |
 
 ## 6. What's left
 
@@ -223,7 +224,7 @@ Cookie banner / web tracking (native app, no web tracking) · ATT prompt (no tra
 10. Confirm the server recomputes stars and rejects client-set values (S-3), limits vault reads to the owning kid and parents (S-4), and deletes photos and family data per a retention policy (P-3).
 
 **Device testing (owner)**
-11. VoiceOver and larger text sizes (X-1, X-2); iPad in landscape (A-3).
+11. VoiceOver and the largest accessibility text sizes (X-2); iPad in landscape (A-3).
 12. A kid submits a photo; a parent approves and rejects it; check the photo appears in Review and History.
 
 **Legal review**

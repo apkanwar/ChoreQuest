@@ -4,6 +4,9 @@ import SwiftUI
 /// iOS shows its own prompt only once, so the app asks only after the user taps
 /// "Turn On Notifications". "Not Now" keeps the iOS prompt unused for later.
 struct NotificationPrimerView: View {
+    /// 48 pt at the default text size; follows the user's text size setting.
+    @ScaledMetric(relativeTo: .largeTitle) var iconSize: CGFloat = 48
+
     let role: UserRole?
     var onTurnOn: () -> Void
     var onNotNow: () -> Void
@@ -22,7 +25,7 @@ struct NotificationPrimerView: View {
     var body: some View {
         VStack(spacing: 20) {
             Image(systemName: "bell.badge.fill")
-                .font(.system(size: 48))
+                .font(.system(size: iconSize))
                 .foregroundStyle(.tint)
                 .symbolRenderingMode(.hierarchical)
                 .accessibilityHidden(true)

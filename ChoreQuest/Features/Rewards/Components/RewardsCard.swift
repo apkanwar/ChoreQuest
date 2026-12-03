@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct RewardsCard: View {
+    /// 34 pt at the default text size; follows the user's text size setting.
+    @ScaledMetric(relativeTo: .largeTitle) var emptyIconSize: CGFloat = 34
+
     let rewards: [Reward]
     var onEdit: (Reward) -> Void
     var isSelectingForDeletion: Bool = false
@@ -44,7 +47,7 @@ private extension RewardsCard {
     var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "gift")
-                .font(.system(size: 34))
+                .font(.system(size: emptyIconSize))
                 .foregroundStyle(.secondary)
             Text("No rewards yet")
                 .font(.headline)

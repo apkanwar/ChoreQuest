@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct KidProfileWideCard: View {
+    /// 30 pt at the default text size; follows the user's text size setting.
+    @ScaledMetric(relativeTo: .title) var statFontSize: CGFloat = 30
+
     let model: KidProfileCardModel
 
     var body: some View {
@@ -10,7 +13,7 @@ struct KidProfileWideCard: View {
                     .font(.headline)
                     .foregroundStyle(.secondary)
                 Text(model.stat)
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .font(.system(size: statFontSize, weight: .bold, design: .rounded))
                     .lineLimit(2)
                     .minimumScaleFactor(0.65)
             }

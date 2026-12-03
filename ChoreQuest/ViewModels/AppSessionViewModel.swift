@@ -39,6 +39,7 @@ final class AppSessionViewModel: ObservableObject {
         case choosingRole(UserProfile)
         case parent(UserProfile)
         case kid(UserProfile)
+        case loadFailed(String)
     }
 
     @Published private(set) var state: FlowState = .loading
@@ -159,6 +160,11 @@ final class AppSessionViewModel: ObservableObject {
         } else {
             state = .unauthenticated
         }
+    }
+
+    /// Retries loading the signed-in user's session after a transient failure.
+    func retryLoadSession() {
+        Task { await bootstrap() }
     }
 
     func signInWithApple() {
@@ -458,6 +464,8 @@ final class AppSessionViewModel: ObservableObject {
         Task {
             await setProcessing(true)
             do {
+                // Re-authenticate first. If this fails or is cancelled, nothing has been deleted yet.
+                try await authService.reauthenticateForAccountDeletion(presentingController: Self.presentingController())
                 await pushService.removeCurrentToken(forUserId: profile.id)
                 await deleteStoredSubmissionAssets(for: profile)
                 try await firestoreService.deleteAccountData(user: profile)
@@ -478,7 +486,9 @@ final class AppSessionViewModel: ObservableObject {
                     handle(authDeletionError)
                 }
             } catch {
-                handle(error)
+                if !isAuthenticationCancellation(error) {
+                    handle(error)
+                }
             }
             await setProcessing(false)
         }
@@ -1092,7 +1102,7 @@ private extension AppSessionViewModel {
             state = .kid(updatedProfile)
         case .choosingRole:
             state = .choosingRole(updatedProfile)
-        case .loading, .unauthenticated, .profileSetup:
+        case .loading, .unauthenticated, .profileSetup, .loadFailed:
             break
         }
     }
@@ -1157,25 +1167,6 @@ private extension AppSessionViewModel {
                 }
             }
             .store(in: &cancellables)
-
-        // Lightweight polling for new submissions to surface in-app notifications (parents only)
-        Timer.publish(every: 30, on: .main, in: .common)
-            .autoconnect()
-            .sink { [weak self] _ in
-                guard let self = self else { return }
-                guard let profile = self.profile, profile.role == .parent, let familyId = profile.familyId else { return }
-                Task {
-                    do {
-                        let submissions = try await self.firestoreService.fetchSubmissions(familyId: familyId)
-                        if let latest = submissions.first, latest.createdAt > Date().addingTimeInterval(-35) {
-                            await MainActor.run {
-                                _ = self.familyViewModel.kids.first(where: { $0.id == latest.kidUid })?.name ?? "Kid"
-                            }
-                        }
-                    } catch { /* ignore polling errors */ }
-                }
-            }
-            .store(in: &cancellables)
     }
 
     func authenticate(using operation: @escaping () async throws -> AuthenticatedUser) async {
@@ -1193,6 +1184,18 @@ private extension AppSessionViewModel {
             state = .unauthenticated
         }
         await setProcessing(false)
+    }
+
+    static let sessionLoadFailedMessage = "We couldn't load your family right now. Check your connection and try again."
+
+    /// Shows a retryable error without changing any data on the server.
+    private func presentSessionLoadFailure(_ error: Error?) {
+        clearFamilyData()
+        currentFamily = nil
+        state = .loadFailed(Self.sessionLoadFailedMessage)
+        if let error {
+            NSLog("Session load failed: %@", String(describing: error))
+        }
     }
 
     func loadSession(for user: AuthenticatedUser) async {
@@ -1224,18 +1227,10 @@ private extension AppSessionViewModel {
                             return
                         }
                     } catch {
-                        // If we can't verify membership or load family, fall back to setup
-                        var fixedProfile = existingProfile
-                        fixedProfile.familyId = nil
-                        fixedProfile.role = nil
-                        fixedProfile.stars = 0
-                        try? await firestoreService.saveUserProfile(fixedProfile)
-                        await MainActor.run {
-                            self.profile = fixedProfile
-                            self.clearFamilyData()
-                            self.currentFamily = nil
-                            self.state = .choosingRole(fixedProfile)
-                        }
+                        // A failed membership check (offline, timeout, transient backend error)
+                        // is not proof the user left the family. Never persist a reset here;
+                        // show a retryable error instead so family links and stars are not wiped.
+                        presentSessionLoadFailure(error)
                         return
                     }
 
@@ -1244,16 +1239,8 @@ private extension AppSessionViewModel {
 
                     // If loading failed and no current family is set, route to setup defensively
                     if self.currentFamily == nil {
-                        var fixedProfile = existingProfile
-                        fixedProfile.familyId = nil
-                        fixedProfile.role = nil
-                        fixedProfile.stars = 0
-                        try? await firestoreService.saveUserProfile(fixedProfile)
-                        await MainActor.run {
-                            self.profile = fixedProfile
-                            self.clearFamilyData()
-                            self.state = .choosingRole(fixedProfile)
-                        }
+                        // Loading failed after membership was confirmed: treat as transient.
+                        presentSessionLoadFailure(nil)
                         return
                     }
 

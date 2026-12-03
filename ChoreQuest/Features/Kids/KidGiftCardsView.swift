@@ -157,6 +157,7 @@ private extension KidGiftCardsView {
                     Image(systemName: "doc.on.doc")
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Copy")
             }
         }
     }

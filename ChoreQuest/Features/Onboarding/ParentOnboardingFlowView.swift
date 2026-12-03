@@ -364,7 +364,7 @@ private extension ParentOnboardingFlowView {
             STPAPIClient.shared.publishableKey = checkoutSession.publishableKey
 
             var configuration = PaymentSheet.Configuration()
-            configuration.merchantDisplayName = session.currentFamily?.name ?? "ChoreQuest"
+            configuration.merchantDisplayName = "QuestNest"
             configuration.defaultBillingDetails.name = session.profile?.displayName
             configuration.defaultBillingDetails.email = session.userEmail
             configuration.returnURL = "chorequest://stripe-redirect"

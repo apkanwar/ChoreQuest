@@ -34,9 +34,9 @@ final class PushNotificationService: NSObject {
             guard granted else { return }
             DispatchQueue.main.async {
                 UIApplication.shared.registerForRemoteNotifications()
+                // Ensure delegate is set for foreground presentation (UIKit access must be on main).
+                UNUserNotificationCenter.current().delegate = UIApplication.shared.delegate as? UNUserNotificationCenterDelegate
             }
-            // Ensure delegate is set for foreground presentation.
-            UNUserNotificationCenter.current().delegate = UIApplication.shared.delegate as? UNUserNotificationCenterDelegate
             // If we already have a token cached, try saving it again to associate with the current user.
             if let token = self?.cachedToken {
                 Task { await self?.saveDeviceToken(token) }

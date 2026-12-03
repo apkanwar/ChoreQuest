@@ -9,6 +9,7 @@ enum AuthError: LocalizedError {
     case invalidCredentials
     case emailAlreadyInUse
     case weakPassword
+    case recentLoginRequired
     case unknown
 
     var errorDescription: String? {
@@ -23,6 +24,8 @@ enum AuthError: LocalizedError {
             return "An account already exists with this email address."
         case .weakPassword:
             return "Choose a stronger password with at least six characters."
+        case .recentLoginRequired:
+            return "For your security, please sign out, sign back in, and then try deleting your account again."
         case .unknown:
             return "An unknown error occurred during authentication."
         }
@@ -36,7 +39,15 @@ protocol AuthService {
     func signInWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser
     func signUpWithEmail(_ email: String, password: String) async throws -> AuthenticatedUser
     func signOut() throws
+    /// Confirms the user's identity right before account deletion so that the
+    /// final `deleteCurrentUser()` cannot fail with "requires recent login" after
+    /// app data has already been removed. Must be called before deleting any data.
+    func reauthenticateForAccountDeletion(presentingController: UIViewController?) async throws
     func deleteCurrentUser() async throws
+}
+
+extension AuthService {
+    func reauthenticateForAccountDeletion(presentingController: UIViewController?) async throws {}
 }
 
 struct AuthServiceFactory {
@@ -61,6 +72,10 @@ import GoogleSignIn
 
 final class FirebaseAuthService: NSObject, AuthService {
     private var currentNonce: String?
+    /// Fresh Sign in with Apple authorization code captured during re-authentication,
+    /// used to revoke the user's Apple tokens when the account is deleted
+    /// (App Store Review Guideline 5.1.1(v)).
+    private var pendingAppleAuthorizationCode: String?
 
     var currentUser: AuthenticatedUser? {
         guard let user = Auth.auth().currentUser else { return nil }
@@ -68,33 +83,9 @@ final class FirebaseAuthService: NSObject, AuthService {
     }
 
     func signInWithApple() async throws -> AuthenticatedUser {
-        let nonce = randomNonceString()
-        currentNonce = nonce
-
-        let request = ASAuthorizationAppleIDProvider().createRequest()
-        request.requestedScopes = [.fullName, .email]
-        request.nonce = sha256(nonce)
-
-        let controller = ASAuthorizationController(authorizationRequests: [request])
-        let delegate = AppleSignInDelegate()
-        controller.delegate = delegate
-        controller.presentationContextProvider = delegate
-
-        try await delegate.perform(controller)
-
-        guard
-            let credential = delegate.credential,
-            let identityToken = credential.identityToken,
-            let tokenString = String(data: identityToken, encoding: .utf8),
-            let nonce = currentNonce
-        else {
-            throw AuthError.unknown
-        }
-
-        let credentialFirebase = OAuthProvider.appleCredential(withIDToken: tokenString, rawNonce: nonce, fullName: delegate.credential?.fullName)
-
+        let apple = try await requestAppleCredential(scopes: [.fullName, .email])
         return try await authenticate {
-            try await Auth.auth().signIn(with: credentialFirebase)
+            try await Auth.auth().signIn(with: apple.credential)
         }
     }
 
@@ -136,8 +127,52 @@ final class FirebaseAuthService: NSObject, AuthService {
         try Auth.auth().signOut()
     }
 
+    func reauthenticateForAccountDeletion(presentingController: UIViewController?) async throws {
+        guard let user = Auth.auth().currentUser else { return }
+        let providerIds = Set(user.providerData.map(\.providerID))
+        do {
+            if providerIds.contains("apple.com") {
+                let apple = try await requestAppleCredential(scopes: [])
+                _ = try await user.reauthenticate(with: apple.credential)
+                pendingAppleAuthorizationCode = apple.authorizationCode
+            } else if providerIds.contains("google.com") {
+#if canImport(GoogleSignIn)
+                guard let presentingController,
+                      let clientID = FirebaseApp.app()?.options.clientID else {
+                    throw AuthError.notConfigured
+                }
+                GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID)
+                let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: presentingController)
+                guard let idToken = result.user.idToken?.tokenString else { throw AuthError.unknown }
+                let credential = GoogleAuthProvider.credential(withIDToken: idToken, accessToken: result.user.accessToken.tokenString)
+                _ = try await user.reauthenticate(with: credential)
+#else
+                throw AuthError.notConfigured
+#endif
+            } else {
+                // Email/password (no in-app password prompt): only proceed if the
+                // sign-in is recent enough for Firebase to allow deletion.
+                let lastSignIn = user.metadata.lastSignInDate ?? .distantPast
+                if Date().timeIntervalSince(lastSignIn) > 4 * 60 {
+                    throw AuthError.recentLoginRequired
+                }
+            }
+        } catch {
+            throw mapAuthError(error)
+        }
+    }
+
     func deleteCurrentUser() async throws {
         guard let user = Auth.auth().currentUser else { return }
+        if let authorizationCode = pendingAppleAuthorizationCode {
+            pendingAppleAuthorizationCode = nil
+            do {
+                try await Auth.auth().revokeToken(withAuthorizationCode: authorizationCode)
+            } catch {
+                // Revocation failure must not leave a half-deleted account; log and continue.
+                NSLog("Sign in with Apple token revocation failed: %@", String(describing: error))
+            }
+        }
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 user.delete { error in
@@ -155,6 +190,44 @@ final class FirebaseAuthService: NSObject, AuthService {
 }
 
 private extension FirebaseAuthService {
+    struct AppleCredentialResult {
+        let credential: OAuthCredential
+        let authorizationCode: String?
+    }
+
+    func requestAppleCredential(scopes: [ASAuthorization.Scope]) async throws -> AppleCredentialResult {
+        let nonce = randomNonceString()
+        currentNonce = nonce
+
+        let request = ASAuthorizationAppleIDProvider().createRequest()
+        request.requestedScopes = scopes
+        request.nonce = sha256(nonce)
+
+        let controller = ASAuthorizationController(authorizationRequests: [request])
+        let delegate = AppleSignInDelegate()
+        controller.delegate = delegate
+        controller.presentationContextProvider = delegate
+
+        try await delegate.perform(controller)
+
+        guard
+            let appleCredential = delegate.credential,
+            let identityToken = appleCredential.identityToken,
+            let tokenString = String(data: identityToken, encoding: .utf8),
+            let nonce = currentNonce
+        else {
+            throw AuthError.unknown
+        }
+
+        let credential = OAuthProvider.appleCredential(
+            withIDToken: tokenString,
+            rawNonce: nonce,
+            fullName: appleCredential.fullName
+        )
+        let authorizationCode = appleCredential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
+        return AppleCredentialResult(credential: credential, authorizationCode: authorizationCode)
+    }
+
     func authenticate(_ operation: @escaping () async throws -> AuthDataResult) async throws -> AuthenticatedUser {
         do {
             let result = try await operation()
@@ -217,8 +290,10 @@ private extension FirebaseAuthService {
             return AuthError.emailAlreadyInUse
         case .weakPassword:
             return AuthError.weakPassword
-        case .wrongPassword, .invalidEmail, .userNotFound:
+        case .wrongPassword, .invalidEmail, .userNotFound, .invalidCredential:
             return AuthError.invalidCredentials
+        case .requiresRecentLogin:
+            return AuthError.recentLoginRequired
         default:
             return error
         }

@@ -71,10 +71,10 @@ struct AuthenticationView: View {
                 }
 
                 HStack(spacing: 4) {
-                    Text("By signing in, you agree to our")
+                    Text("Learn how we handle your data in our")
                         .foregroundStyle(.secondary)
                     Button("Privacy Policy") {
-                        openURL(URL(string: "https://www.rezpoint.xyz/projects/chorequest/privacy-policy")!)
+                        openURL(LegalLinks.privacyPolicy)
                     }
                         .fontWeight(.semibold)
                 }

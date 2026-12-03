@@ -18,6 +18,8 @@ struct AppRootView: View {
                 ParentTabView()
             case .kid:
                 KidMainView()
+            case let .loadFailed(message):
+                SessionLoadFailedView(message: message)
             }
         }
         .id(rootViewIdentity)
@@ -38,12 +40,13 @@ struct AppRootView: View {
                 }
             }
         }
-        .alert(isPresented: Binding(get: { session.shouldPresentGlobalErrorAlert }, set: { _ in session.errorMessage = nil })) {
-            Alert(
-                title: Text("Authentication Error"),
-                message: Text(session.errorMessage ?? "Unknown error"),
-                dismissButton: .default(Text("OK"))
-            )
+        .alert(
+            "Something went wrong",
+            isPresented: Binding(get: { session.shouldPresentGlobalErrorAlert }, set: { _ in session.errorMessage = nil })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(session.errorMessage ?? "Unknown error")
         }
     }
 
@@ -61,6 +64,27 @@ struct AppRootView: View {
             return "parent"
         case .kid:
             return "kid"
+        case .loadFailed:
+            return "loadFailed"
+        }
+    }
+}
+
+/// Shown when the signed-in user's family could not be loaded (for example, offline).
+/// Nothing on the server is changed; the user can retry or sign out.
+struct SessionLoadFailedView: View {
+    @EnvironmentObject private var session: AppSessionViewModel
+    let message: String
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Couldn't Load Your Family", systemImage: "wifi.exclamationmark")
+        } description: {
+            Text(message)
+        } actions: {
+            Button("Try Again") { session.retryLoadSession() }
+                .buttonStyle(.borderedProminent)
+            Button("Sign Out", role: .destructive) { session.signOut() }
         }
     }
 }

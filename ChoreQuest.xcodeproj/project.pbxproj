@@ -456,7 +456,6 @@
 				INFOPLIST_FILE = ChoreQuest/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = QuestNest;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
-				INFOPLIST_KEY_NSCameraUsageDescription = "QuestNest uses the camera so kids can submit proof to their parents that they have completed the chores. Parents in the family can view these imags when reviewing submissions.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -507,7 +506,6 @@
 				INFOPLIST_FILE = ChoreQuest/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = QuestNest;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
-				INFOPLIST_KEY_NSCameraUsageDescription = "QuestNest uses the camera so kids can submit proof to their parents that they have completed the chores. Parents in the family can view these imags when reviewing submissions.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;

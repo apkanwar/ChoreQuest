@@ -440,7 +440,10 @@ struct WalletTopUpSheet: View {
         } header: {
             Text("Amount")
         } footer: {
-            Text("Minimum top-up is \(WalletCurrencyDisplay.string(fromMinor: minimumTopUpMinor, currencyCode: session.familyWallet.currencyCode)) \(session.familyWallet.currencyCode).")
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Minimum top-up is \(WalletCurrencyDisplay.string(fromMinor: minimumTopUpMinor, currencyCode: session.familyWallet.currencyCode)) \(session.familyWallet.currencyCode).")
+                Text(WalletDisclosure.text)
+            }
         }
     }
 
@@ -476,7 +479,7 @@ struct WalletTopUpSheet: View {
             walletLogger.notice("Stripe publishable key configured")
 
             var configuration = PaymentSheet.Configuration()
-            configuration.merchantDisplayName = session.currentFamily?.name ?? "ChoreQuest"
+            configuration.merchantDisplayName = "QuestNest"
             configuration.defaultBillingDetails.name = session.profile?.displayName
             configuration.defaultBillingDetails.email = session.userEmail
             configuration.returnURL = WalletStripeConfiguration.returnURL
@@ -667,3 +670,8 @@ struct WalletTopUpSheet: View {
         .environmentObject(AppSessionViewModel.previewParentSession())
 }
 #endif
+
+/// Shown wherever a parent adds money to the family wallet, before payment.
+enum WalletDisclosure {
+    static let text = "Payments are processed securely by Stripe. Wallet funds can only be used for gift card rewards in QuestNest, cannot be withdrawn as cash, and are lost if the family is deleted."
+}

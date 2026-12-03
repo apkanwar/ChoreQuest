@@ -50,7 +50,7 @@ struct AboutView: View {
             Section("Credits") {
                 LabeledContent("Design & Development") {
                     Button("RezPoint Inc.") {
-                        openURL(URL(string: "https://rezpoint.xyz/")!)
+                        openURL(LegalLinks.publisherWebsite)
                     }
                 }
                 LabeledContent("Icons:") {
@@ -62,10 +62,28 @@ struct AboutView: View {
                 }
             }
             
-            Section("Documentation") {
+            Section("Legal") {
                 Button("Privacy Policy") {
-                    openURL(URL(string: "https://www.rezpoint.xyz/projects/chorequest/privacy-policy")!)
+                    openURL(LegalLinks.privacyPolicy)
                 }
+                if let termsOfUse = LegalLinks.termsOfUse {
+                    Button("Terms of Use") {
+                        openURL(termsOfUse)
+                    }
+                }
+            }
+
+            Section("Support") {
+                if let mailURL = LegalLinks.supportMailURL {
+                    Button {
+                        openURL(mailURL)
+                    } label: {
+                        LabeledContent("Contact Support", value: LegalLinks.supportEmail)
+                    }
+                }
+                Text("Published by RezPoint Inc., Ontario, Canada.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
         .navigationTitle("About")

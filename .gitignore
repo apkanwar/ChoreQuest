@@ -4,3 +4,7 @@
 /firebase
 /firebase-debug.log
 /firebase.json
+# macOS / Xcode local state
+.DS_Store
+DerivedData/
+xcuserdata/

@@ -176,6 +176,19 @@ private extension SettingsView {
             } label: {
                 Label("About", systemImage: "info.circle")
             }
+            Link(destination: LegalLinks.privacyPolicy) {
+                Label("Privacy Policy", systemImage: "hand.raised")
+            }
+            if let termsOfUse = LegalLinks.termsOfUse {
+                Link(destination: termsOfUse) {
+                    Label("Terms of Use", systemImage: "doc.text")
+                }
+            }
+            if let mailURL = LegalLinks.supportMailURL {
+                Link(destination: mailURL) {
+                    Label("Contact Support", systemImage: "envelope")
+                }
+            }
         }
     }
 

@@ -101,6 +101,20 @@ test('parent edits kid and removes a kid (saveKids batch)', async () => {
   await assertSucceeds(b.commit());
 });
 
+test('parent removes a kid in two steps (members batch, then detach) like saveKids', async () => {
+  const db = as(PARENT);
+  const b = writeBatch(db);
+  b.set(doc(db, 'families', F), { members: arrayRemove(KID2), updatedAt: serverTimestamp() }, { merge: true });
+  b.set(doc(db, 'users', KID2), { stars: 0, updatedAt: serverTimestamp() }, { merge: true });
+  await assertSucceeds(b.commit());
+  await assertSucceeds(setDoc(doc(db, 'users', KID2), { familyId: deleteField(), role: deleteField(), updatedAt: serverTimestamp() }, { merge: true }));
+  // Detaching in the same batch as the members change is rejected (rules see the pre-batch members list).
+  const b2 = writeBatch(db);
+  b2.set(doc(db, 'families', F), { members: arrayRemove(KID), updatedAt: serverTimestamp() }, { merge: true });
+  b2.set(doc(db, 'users', KID), { familyId: deleteField(), role: deleteField() }, { merge: true });
+  await assertFails(b2.commit());
+});
+
 test('parent reverses a history entry (transaction on history + kid stars)', async () => {
   const db = as(PARENT);
   await assertSucceeds(runTransaction(db, async (t) => {

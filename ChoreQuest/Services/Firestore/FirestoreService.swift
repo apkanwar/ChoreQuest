@@ -221,6 +221,35 @@ final class FirebaseFirestoreService: FirestoreService {
     private let functions = Functions.functions(region: "us-east1")
 #endif
 
+    /// Last server state this device loaded or saved, per family, keyed by document ID.
+    /// saveChores/saveRewards diff against it so they only write what changed locally and
+    /// only delete what this device knew about and removed. Without it, every save rewrote
+    /// the whole collection and deleted anything not in the local list (for example a chore
+    /// another parent had just added), and overwrote due dates the server had advanced.
+    private let syncBaselineLock = NSLock()
+    private var choreBaseline: [String: [String: Chore]] = [:]
+    private var rewardBaseline: [String: [String: Reward]] = [:]
+
+    private func baselineChores(familyId: String) -> [String: Chore]? {
+        syncBaselineLock.lock(); defer { syncBaselineLock.unlock() }
+        return choreBaseline[familyId]
+    }
+
+    private func setBaselineChores(_ chores: [Chore], familyId: String) {
+        syncBaselineLock.lock(); defer { syncBaselineLock.unlock() }
+        choreBaseline[familyId] = Dictionary(chores.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { _, last in last })
+    }
+
+    private func baselineRewards(familyId: String) -> [String: Reward]? {
+        syncBaselineLock.lock(); defer { syncBaselineLock.unlock() }
+        return rewardBaseline[familyId]
+    }
+
+    private func setBaselineRewards(_ rewards: [Reward], familyId: String) {
+        syncBaselineLock.lock(); defer { syncBaselineLock.unlock() }
+        rewardBaseline[familyId] = Dictionary(rewards.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { _, last in last })
+    }
+
     private enum SubmissionReviewRequestStatus: String {
         case pending
         case completed
@@ -500,14 +529,11 @@ final class FirebaseFirestoreService: FirestoreService {
             data["colorHex"] = colorHex
         }
 
-        if let stars = profile.stars {
-            data["stars"] = stars
-        }
-
+        // Star balances are owned by the server (approvals, penalties, joins). Never write
+        // `stars` / `lifetimeStars` from a profile save: the local copy can be stale, and
+        // writing it back would overwrite stars a kid has just earned.
         if profile.role == .parent {
             data["lifetimeStars"] = FieldValue.delete()
-        } else if let lifetimeStars = profile.lifetimeStars {
-            data["lifetimeStars"] = lifetimeStars
         }
 
         if profile.role == .parent {
@@ -813,7 +839,12 @@ final class FirebaseFirestoreService: FirestoreService {
             throw NSError(domain: "FirestoreService", code: 410, userInfo: [NSLocalizedDescriptionKey: "Family is archived."])
         }
 
+        // Only people on the family's members list belong to it. A user document whose
+        // familyId points here (a previously removed kid, or someone who set it themselves)
+        // is not a member and must not appear in the family.
+        let memberIds = Set(family.members)
         let members = try await fetchFamilyProfiles(familyId: family.id)
+            .filter { memberIds.contains($0.id) }
         let kids = buildKids(from: members)
         let parents = buildParents(from: members)
         let chores = try await fetchChores(familyId: family.id)
@@ -1347,21 +1378,40 @@ final class FirebaseFirestoreService: FirestoreService {
         }
 
         try await batch.commit()
+
+        // Detach removed kids (clear their familyId/role) so they no longer look linked to
+        // this family. This must be a separate write after the batch above: the security
+        // rules only allow it once the kid is no longer on the family's members list.
+        for kidId in toRemove {
+            do {
+                try await usersRef.document(kidId).setData([
+                    "familyId": FieldValue.delete(),
+                    "role": FieldValue.delete(),
+                    "updatedAt": FieldValue.serverTimestamp()
+                ], merge: true)
+            } catch {
+                // Access is already revoked by the members change; this is cleanup only.
+                NSLog("Could not detach removed kid %@: %@", kidId, String(describing: error))
+            }
+        }
     }
 
     func saveChores(_ chores: [Chore], familyId: String) async throws {
         let familyRef = db.collection(Collection.families).document(familyId)
         let choresRef = familyRef.collection(Collection.chores)
-        let existingDocs = try await choresRef.getDocuments().documents
-        let existingIds = Set(existingDocs.map { $0.documentID })
+        let baseline = baselineChores(familyId: familyId)
         let newIds = Set(chores.map { $0.id.uuidString })
-        let toDelete = existingIds.subtracting(newIds)
+        // Delete only chores this device knew about and the user removed.
+        let toDelete = Set(baseline.map { Array($0.keys) } ?? []).subtracting(newIds)
+        // Write only chores that are new or changed since the last load/save.
+        let changed = chores.filter { baseline?[$0.id.uuidString] != $0 }
+        guard !toDelete.isEmpty || !changed.isEmpty else { return }
 
         let batch = db.batch()
         for id in toDelete {
             batch.deleteDocument(choresRef.document(id))
         }
-        for chore in chores {
+        for chore in changed {
             let ref = choresRef.document(chore.id.uuidString)
             let data: [String: Any] = [
                 "name": chore.name,
@@ -1376,21 +1426,25 @@ final class FirebaseFirestoreService: FirestoreService {
             batch.setData(data, forDocument: ref, merge: true)
         }
         try await batch.commit()
+        setBaselineChores(chores, familyId: familyId)
     }
 
     func saveRewards(_ rewards: [Reward], familyId: String) async throws {
         let familyRef = db.collection(Collection.families).document(familyId)
         let rewardsRef = familyRef.collection(Collection.rewards)
-        let existingDocs = try await rewardsRef.getDocuments().documents
-        let existingIds = Set(existingDocs.map { $0.documentID })
+        let baseline = baselineRewards(familyId: familyId)
         let newIds = Set(rewards.map { $0.id.uuidString })
-        let toDelete = existingIds.subtracting(newIds)
+        // Delete only rewards this device knew about and the user removed.
+        let toDelete = Set(baseline.map { Array($0.keys) } ?? []).subtracting(newIds)
+        // Write only rewards that are new or changed since the last load/save.
+        let changed = rewards.filter { baseline?[$0.id.uuidString] != $0 }
+        guard !toDelete.isEmpty || !changed.isEmpty else { return }
 
         let batch = db.batch()
         for id in toDelete {
             batch.deleteDocument(rewardsRef.document(id))
         }
-        for reward in rewards {
+        for reward in changed {
             let ref = rewardsRef.document(reward.id.uuidString)
             let data: [String: Any] = [
                 "name": reward.name,
@@ -1404,6 +1458,7 @@ final class FirebaseFirestoreService: FirestoreService {
             batch.setData(data, forDocument: ref, merge: true)
         }
         try await batch.commit()
+        setBaselineRewards(rewards, familyId: familyId)
     }
 
     func createSubmission(_ submission: Submission, familyId: String) async throws {
@@ -1943,7 +1998,7 @@ final class FirebaseFirestoreService: FirestoreService {
 
     private func fetchChores(familyId: String) async throws -> [Chore] {
         let snapshot = try await db.collection(Collection.families).document(familyId).collection(Collection.chores).getDocuments()
-        return snapshot.documents.compactMap { document in
+        let chores: [Chore] = snapshot.documents.compactMap { document in
             do {
                 let data = document.data()
                 return try decodeChore(id: document.documentID, data: data)
@@ -1951,11 +2006,13 @@ final class FirebaseFirestoreService: FirestoreService {
                 return nil
             }
         }
+        setBaselineChores(chores, familyId: familyId)
+        return chores
     }
 
     private func fetchRewards(familyId: String) async throws -> [Reward] {
         let snapshot = try await db.collection(Collection.families).document(familyId).collection(Collection.rewards).getDocuments()
-        return snapshot.documents.compactMap { document in
+        let rewards: [Reward] = snapshot.documents.compactMap { document in
             do {
                 let data = document.data()
                 return try decodeReward(id: document.documentID, data: data)
@@ -1963,6 +2020,8 @@ final class FirebaseFirestoreService: FirestoreService {
                 return nil
             }
         }
+        setBaselineRewards(rewards, familyId: familyId)
+        return rewards
     }
 
     private func decodeKid(id: String, data: [String: Any]) throws -> Kid {
@@ -3080,6 +3139,8 @@ final class MockFirestoreService: FirestoreService {
         for kidId in toRemove {
             if var profile = storedProfiles[kidId] {
                 profile.stars = 0
+                profile.familyId = nil
+                profile.role = nil
                 storedProfiles[kidId] = profile
             }
         }

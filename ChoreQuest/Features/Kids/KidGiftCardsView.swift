@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -164,7 +165,15 @@ private extension KidGiftCardsView {
 
     func copyToClipboard(_ value: String) {
 #if canImport(UIKit)
-        UIPasteboard.general.string = value
+        // Gift card codes are like cash: keep them on this device only (no Universal
+        // Clipboard handoff) and clear them from the clipboard after two minutes.
+        UIPasteboard.general.setItems(
+            [[UTType.plainText.identifier: value]],
+            options: [
+                .localOnly: true,
+                .expirationDate: Date().addingTimeInterval(120)
+            ]
+        )
 #elseif canImport(AppKit)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(value, forType: .string)

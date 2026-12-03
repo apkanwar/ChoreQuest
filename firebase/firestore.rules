@@ -1,0 +1,344 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function myUserPath() {
+      return /databases/$(database)/documents/users/$(uid());
+    }
+
+    function myFamilyId() {
+      return isSignedIn()
+        && exists(myUserPath())
+        && ("familyId" in get(myUserPath()).data)
+        && get(myUserPath()).data.familyId is string
+        && get(myUserPath()).data.familyId.size() > 0
+        ? get(myUserPath()).data.familyId
+        : null;
+    }
+
+    function familyHasMember(familyId) {
+      return familyId is string
+        && exists(/databases/$(database)/documents/families/$(familyId))
+        && ("members" in get(/databases/$(database)/documents/families/$(familyId)).data)
+        && get(/databases/$(database)/documents/families/$(familyId)).data.members is list
+        && get(/databases/$(database)/documents/families/$(familyId)).data.members.hasAny([uid()]);
+    }
+
+    function isMemberOfFamily(familyId) {
+      let mine = myFamilyId();
+      return (mine is string && mine == familyId)
+        || familyHasMember(familyId);
+    }
+
+    function isParentInFamily(familyId) {
+      return isSignedIn()
+        && isMemberOfFamily(familyId)
+        && exists(myUserPath())
+        && get(myUserPath()).data.role == "parent";
+    }
+
+    function isKidOwnerInFamily(familyId, kidId) {
+      return isSignedIn()
+        && kidId is string
+        && kidId == uid()
+        && isMemberOfFamily(familyId)
+        && exists(myUserPath())
+        && get(myUserPath()).data.role == "kid";
+    }
+
+    function canReadFamily(familyId) {
+      let mine = myFamilyId();
+      return mine == null || (mine is string && mine == familyId) || familyHasMember(familyId);
+    }
+
+    function canWriteFamily(familyId) {
+      return isMemberOfFamily(familyId);
+    }
+
+    function hasNoAssignedFamily() {
+      return myFamilyId() == null;
+    }
+
+    // Allows invite redemption updates before membership is fully established.
+    function canRedeemInvite() {
+      return request.resource.data.diff(resource.data).changedKeys().hasOnly(["usedCount"])
+        && request.resource.data.usedCount is int
+        && resource.data.usedCount is int
+        && request.resource.data.usedCount == resource.data.usedCount + 1
+        && (
+          !(resource.data.maxUses is int)
+          || resource.data.usedCount < resource.data.maxUses
+        );
+    }
+
+    // Users can only CRUD their own users/{uid} document.
+    match /users/{userId} {
+      allow create: if isSignedIn() && userId == uid();
+      allow read: if isSignedIn()
+        && (
+          userId == uid()
+          || (
+            resource.data.familyId is string
+            && isMemberOfFamily(resource.data.familyId)
+          )
+        );
+      allow update: if isSignedIn()
+        && (
+          userId == uid()
+          || (
+            resource.data.familyId is string
+            && isParentInFamily(resource.data.familyId)
+            && resource.data.role == "kid"
+            && request.resource.data.role == "kid"
+            && request.resource.data.familyId == resource.data.familyId
+            && request.resource.data.diff(resource.data).changedKeys()
+              .hasOnly(["displayName", "colorHex", "stars", "updatedAt"])
+          )
+        );
+      allow delete: if isSignedIn() && userId == uid();
+
+      match /accountRequests/{requestId} {
+        allow read: if isSignedIn()
+          && userId == uid()
+          && resource.data.requesterUid is string
+          && resource.data.requesterUid == uid();
+        allow create: if isSignedIn()
+          && userId == uid()
+          && request.resource.data.keys().hasAll(["requesterUid", "action", "status", "createdAt"])
+          && request.resource.data.keys().hasOnly([
+            "requesterUid",
+            "action",
+            "inviteCode",
+            "status",
+            "createdAt"
+          ])
+          && request.resource.data.requesterUid is string
+          && request.resource.data.requesterUid == uid()
+          && request.resource.data.action in ["leaveFamily", "deleteAccount", "joinFamily"]
+          && request.resource.data.status == "pending"
+          && request.resource.data.createdAt == request.time
+          && (
+            (
+              request.resource.data.action == "joinFamily"
+              && "inviteCode" in request.resource.data
+              && request.resource.data.inviteCode is string
+              && request.resource.data.inviteCode.size() > 0
+            )
+            ||
+            (
+              request.resource.data.action in ["leaveFamily", "deleteAccount"]
+              && !("inviteCode" in request.resource.data)
+            )
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    match /billingProfiles/{userId} {
+      allow read: if isSignedIn() && userId == uid();
+      allow create, update, delete: if false;
+    }
+
+    match /appConfig/{documentId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if false;
+    }
+
+    match /feedback/{feedbackId} {
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasAll(["userId", "message", "createdAt"])
+        && request.resource.data.keys().hasOnly(["userId", "message", "createdAt"])
+        && request.resource.data.userId is string
+        && request.resource.data.userId == uid()
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if false;
+    }
+
+    // If familyId is missing/empty, users can read top-level family docs.
+    // If familyId exists, users can read/write only their assigned family path.
+    match /families/{familyId} {
+      allow create: if isSignedIn() && request.resource.data.ownerId == uid();
+      allow read: if isSignedIn() && isMemberOfFamily(familyId);
+      allow update: if isSignedIn() && isParentInFamily(familyId);
+      allow delete: if false;
+
+      // Join flow uses collectionGroup(invites) before users/{uid}.familyId is set.
+      match /invites/{inviteId} {
+        // Allow signed-in users to look up invite codes via collectionGroup query.
+        allow read: if isSignedIn();
+        allow update: if isSignedIn()
+          && (
+            isParentInFamily(familyId)
+            || canRedeemInvite()
+          );
+        allow create, delete: if isSignedIn() && isParentInFamily(familyId);
+      }
+
+      match /chores/{choreId} {
+        allow read: if isSignedIn() && isMemberOfFamily(familyId);
+        allow write: if isSignedIn() && isParentInFamily(familyId);
+      }
+
+      match /rewards/{rewardId} {
+        allow read: if isSignedIn() && isMemberOfFamily(familyId);
+        allow write: if isSignedIn() && isParentInFamily(familyId);
+      }
+
+      match /submissions/{submissionId} {
+        allow read: if isSignedIn() && isMemberOfFamily(familyId);
+        allow create: if isSignedIn()
+          && isMemberOfFamily(familyId)
+          && request.resource.data.kidUid is string
+          && request.resource.data.kidUid == uid();
+        allow update: if false;
+        allow delete: if isSignedIn()
+          && isMemberOfFamily(familyId)
+          && resource.data.kidUid is string
+          && resource.data.kidUid == uid()
+          && resource.data.status == "pending";
+      }
+
+      match /submissionReviewRequests/{requestId} {
+        allow read: if isSignedIn() && isParentInFamily(familyId);
+        allow create: if isSignedIn()
+          && isParentInFamily(familyId)
+          && request.resource.data.keys().hasAll(["requesterUid", "submissionId", "decision", "status", "createdAt"])
+          && request.resource.data.keys().hasOnly([
+            "requesterUid",
+            "submissionId",
+            "decision",
+            "note",
+            "giftCardFulfillment",
+            "status",
+            "createdAt"
+          ])
+          && request.resource.data.requesterUid is string
+          && request.resource.data.requesterUid == uid()
+          && request.resource.data.submissionId is string
+          && request.resource.data.decision in ["approved", "rejected"]
+          && request.resource.data.status == "pending"
+          && request.resource.data.createdAt == request.time
+          && (
+            !("note" in request.resource.data)
+            || request.resource.data.note is string
+          )
+          && (
+            !("giftCardFulfillment" in request.resource.data)
+            || request.resource.data.giftCardFulfillment is map
+          );
+        allow update, delete: if false;
+      }
+
+      match /walletRequests/{requestId} {
+        allow read: if isSignedIn()
+          && isParentInFamily(familyId)
+          && resource.data.requesterUid is string
+          && resource.data.requesterUid == uid();
+        allow create: if isSignedIn()
+          && isParentInFamily(familyId)
+          && request.resource.data.keys().hasAll(["requesterUid", "parentUid", "requestType", "status", "createdAt"])
+          && request.resource.data.keys().hasOnly([
+            "requesterUid",
+            "parentUid",
+            "requestType",
+            "amountMinor",
+            "note",
+            "status",
+            "createdAt"
+          ])
+          && request.resource.data.requesterUid is string
+          && request.resource.data.requesterUid == uid()
+          && request.resource.data.parentUid is string
+          && request.resource.data.parentUid == uid()
+          && request.resource.data.requestType in ["paymentMethodsSession", "paymentMethodSetupIntent", "topUpCheckoutSession", "adjustment"]
+          && request.resource.data.status == "pending"
+          && request.resource.data.createdAt == request.time
+          && (
+            !("note" in request.resource.data)
+            || request.resource.data.note is string
+          )
+          && (
+            (
+              request.resource.data.requestType == "topUpCheckoutSession"
+              && "amountMinor" in request.resource.data
+              && request.resource.data.amountMinor is int
+              && request.resource.data.amountMinor > 0
+            )
+            ||
+            (
+              request.resource.data.requestType in ["paymentMethodsSession", "paymentMethodSetupIntent"]
+              && !("amountMinor" in request.resource.data)
+            )
+            ||
+            (
+              request.resource.data.requestType == "adjustment"
+              && "amountMinor" in request.resource.data
+              && request.resource.data.amountMinor is int
+              && request.resource.data.amountMinor < 0
+            )
+          );
+        allow update, delete: if false;
+      }
+
+      match /history/{entryId} {
+        allow read: if isSignedIn() && isMemberOfFamily(familyId);
+        allow create, update, delete: if isSignedIn() && isParentInFamily(familyId);
+      }
+
+      match /wallet/{documentId} {
+        allow read: if isSignedIn() && isParentInFamily(familyId);
+        allow create: if isSignedIn()
+          && isParentInFamily(familyId)
+          && documentId == "state"
+          && !exists(/databases/$(database)/documents/families/$(familyId)/wallet/$(documentId))
+          && request.resource.data.availableMinor is int
+          && request.resource.data.availableMinor == 0
+          && request.resource.data.currencyCode is string;
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      match /walletLedger/{entryId} {
+        allow read: if isSignedIn() && isParentInFamily(familyId);
+        allow create, update: if false;
+        allow delete: if false;
+      }
+
+      match /walletTopUps/{topUpId} {
+        allow read: if isSignedIn() && isParentInFamily(familyId);
+        allow create, update: if false;
+        allow delete: if false;
+      }
+
+      match /giftCardVault/{itemId} {
+        allow read: if isSignedIn()
+          && (
+            isParentInFamily(familyId)
+            || (
+              resource.data.kidId is string
+              && isKidOwnerInFamily(familyId, resource.data.kidId)
+            )
+          );
+        allow create, update, delete: if isSignedIn() && isParentInFamily(familyId);
+      }
+
+      match /{document=**} {
+        allow read, write: if false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

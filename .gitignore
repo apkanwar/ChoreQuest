@@ -1,7 +1,11 @@
 # Firebase configuration file
 /GoogleService-Info.plist
 
-/firebase
+/firebase/*
+# Security rules contain no secrets and are tracked; everything else in /firebase
+# (functions code, .env files, service-account keys) stays ignored.
+!/firebase/firestore.rules
+!/firebase/storage.rules
 /firebase-debug.log
 /firebase.json
 # macOS / Xcode local state

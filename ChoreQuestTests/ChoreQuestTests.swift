@@ -456,8 +456,8 @@ struct ChoreQuestTests {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
         let today = calendar.startOfDay(for: Date())
-        let dueDateBase = try #require(calendar.date(byAdding: .day, value: 2, to: today))
-        let dueDate = try #require(calendar.date(bySettingHour: 12, minute: 0, second: 0, of: dueDateBase))
+        // Due later today, so the monthly submission window is open on any day of the month.
+        let dueDate = try #require(calendar.date(bySettingHour: 23, minute: 0, second: 0, of: today))
         let expectedNextDueDate = try #require(calendar.date(byAdding: .month, value: 1, to: dueDate))
 
         let chore = Chore(
@@ -476,6 +476,7 @@ struct ChoreQuestTests {
             kidUid: kid.id,
             choreId: chore.id,
             choreName: chore.name,
+            assignmentDueDate: dueDate,
             rewardStars: chore.rewardStars
         )
         try await service.createSubmission(submission, familyId: family.id)
@@ -558,7 +559,11 @@ struct ChoreQuestTests {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
         let today = calendar.startOfDay(for: Date())
-        let dueDate = try #require(calendar.date(byAdding: .day, value: 6, to: today))
+        // A weekly chore can only be submitted in its own Sunday–Saturday week, so
+        // use the last day of this week; the bonus then depends on today's weekday.
+        let weekStart = Chore.startOfWeekSunday(for: today, calendar: calendar)
+        let dueDate = try #require(calendar.date(byAdding: .day, value: 6, to: weekStart))
+        let expectedBonus = ChoreBonusValues.default.bonusStars(for: .weekly, dueDate: dueDate)
 
         let chore = Chore(
             name: "Garage Sweep",
@@ -578,8 +583,8 @@ struct ChoreQuestTests {
         let storedSubmission = try #require(submissions.first)
         #expect(storedSubmission.assignmentDueDate == dueDate)
         #expect(storedSubmission.baseRewardStars == 10)
-        #expect(storedSubmission.bonusStars == 3)
-        #expect(storedSubmission.rewardStars == 13)
+        #expect(storedSubmission.bonusStars == expectedBonus)
+        #expect(storedSubmission.rewardStars == 10 + expectedBonus)
 
         try await service.updateSubmissionStatus(
             familyId: family.id,
@@ -590,11 +595,11 @@ struct ChoreQuestTests {
         )
 
         let updatedKid = try await service.fetchUserProfile(uid: kid.id)
-        #expect(updatedKid?.stars == 13)
+        #expect(updatedKid?.stars == 10 + expectedBonus)
 
         let history = try await service.fetchHistory(familyId: family.id)
         let historyEntry = try #require(history.first)
-        #expect(historyEntry.amount == 13)
+        #expect(historyEntry.amount == 10 + expectedBonus)
         #expect(historyEntry.assignmentDueDate == dueDate)
     }
 
@@ -624,7 +629,10 @@ struct ChoreQuestTests {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/Toronto") ?? .current
         let today = calendar.startOfDay(for: Date())
-        let dueDate = try #require(calendar.date(byAdding: .day, value: 6, to: today))
+        // Weekly chores can only be submitted in their own Sunday–Saturday week.
+        let weekStart = Chore.startOfWeekSunday(for: today, calendar: calendar)
+        let dueDate = try #require(calendar.date(byAdding: .day, value: 6, to: weekStart))
+        let expectedBonus = ChoreBonusValues.default.bonusStars(for: .weekly, dueDate: dueDate)
 
         var chore = Chore(
             name: "Garage Sweep",
@@ -645,8 +653,8 @@ struct ChoreQuestTests {
 
         let submissions = try await service.fetchSubmissions(familyId: family.id)
         let storedSubmission = try #require(submissions.first)
-        #expect(storedSubmission.rewardStars == 13)
-        #expect(storedSubmission.bonusStars == 3)
+        #expect(storedSubmission.rewardStars == 10 + expectedBonus)
+        #expect(storedSubmission.bonusStars == expectedBonus)
 
         try await service.updateSubmissionStatus(
             familyId: family.id,
@@ -657,12 +665,12 @@ struct ChoreQuestTests {
         )
 
         let updatedKid = try await service.fetchUserProfile(uid: kid.id)
-        #expect(updatedKid?.stars == 18)
+        #expect(updatedKid?.stars == 15 + expectedBonus)
 
         let history = try await service.fetchHistory(familyId: family.id)
         let historyEntry = try #require(history.first)
         #expect(historyEntry.title == chore.name)
-        #expect(historyEntry.amount == 18)
+        #expect(historyEntry.amount == 15 + expectedBonus)
         #expect(historyEntry.assignmentDueDate == dueDate)
     }
 
@@ -1139,13 +1147,14 @@ struct ChoreQuestTests {
         _ = try await service.joinFamily(withInviteCode: kidInvite.code, user: approvedKid)
         _ = try await service.joinFamily(withInviteCode: kidInvite.code, user: remainingKid)
 
+        let dueDate = Date()
         let chore = Chore(
             name: "Special Errand",
             assignees: [
-                ChoreAssignee(userId: approvedKid.id, dueDate: Date()),
-                ChoreAssignee(userId: remainingKid.id, dueDate: Date()),
+                ChoreAssignee(userId: approvedKid.id, dueDate: dueDate),
+                ChoreAssignee(userId: remainingKid.id, dueDate: dueDate),
             ],
-            dueDate: Date(),
+            dueDate: dueDate,
             rewardStars: 20,
             punishmentStars: 5,
             frequency: .once,
@@ -1158,6 +1167,7 @@ struct ChoreQuestTests {
             kidUid: approvedKid.id,
             choreId: chore.id,
             choreName: chore.name,
+            assignmentDueDate: chore.dueDate(for: approvedKid.id),
             rewardStars: chore.rewardStars
         )
         try await service.createSubmission(submission, familyId: family.id)
@@ -1768,6 +1778,7 @@ struct ChoreQuestTests {
             Submission(
                 type: .chore,
                 kidUid: kid.id,
+                createdAt: overdueDate,
                 choreId: chore.id,
                 choreName: chore.name,
                 assignmentDueDate: overdueDate,
@@ -1803,7 +1814,7 @@ struct ChoreQuestTests {
 
     @Test
     @MainActor
-    func staleKidSubmitDeletesUploadedProofWhenSubmissionIsRejected() async throws {
+    func staleKidSubmitIsRejectedBeforeUploadingProof() async throws {
         let service = MockFirestoreService.shared
         service.resetForTesting()
         service.configureMockBonusValues(.default)
@@ -1863,8 +1874,10 @@ struct ChoreQuestTests {
         #expect(didSubmit == false)
         let uploadedPaths = storageService.recordedUploadedPaths()
         let deletedPaths = storageService.recordedDeletedPaths()
-        #expect(uploadedPaths.count == 1)
-        #expect(deletedPaths == uploadedPaths)
+        // The session refreshes the chore before uploading, so a stale submit is
+        // rejected without uploading (or leaving behind) any proof.
+        #expect(uploadedPaths.isEmpty)
+        #expect(deletedPaths.isEmpty)
 
         let submissions = try await service.fetchSubmissions(familyId: family.id)
         #expect(submissions.isEmpty)
@@ -2157,6 +2170,7 @@ struct ChoreQuestTests {
             Submission(
                 type: .chore,
                 kidUid: kid.id,
+                createdAt: previousDueDate,
                 choreId: chore.id,
                 choreName: chore.name,
                 assignmentDueDate: previousDueDate,
@@ -2225,6 +2239,7 @@ struct ChoreQuestTests {
         let submission = Submission(
             type: .chore,
             kidUid: kid.id,
+            createdAt: overdueDate,
             choreId: chore.id,
             choreName: chore.name,
             assignmentDueDate: overdueDate,
@@ -2294,6 +2309,7 @@ struct ChoreQuestTests {
         let submission = Submission(
             type: .chore,
             kidUid: kid.id,
+            createdAt: overdueDate,
             choreId: chore.id,
             choreName: chore.name,
             assignmentDueDate: overdueDate,
@@ -2381,6 +2397,9 @@ struct ChoreQuestTests {
         let updatedKid = try await service.fetchUserProfile(uid: kid.id)
         #expect(updatedKid?.stars == 3)
 
+        // The app refreshes from the server before acting on a chore, so the stale
+        // session should see the new due date once it reloads.
+        await secondSession.session.reloadFamilyDataForTesting(familyId: family.id)
         let secondLocalChore = try #require(secondSession.choresViewModel.chores.first(where: { $0.id == chore.id }))
         #expect(secondLocalChore.dueDate(for: kid.id) == expectedNextDueDate)
     }
@@ -2525,6 +2544,9 @@ struct ChoreQuestTests {
         let kidProfile = try await service.fetchUserProfile(uid: kid.id)
         #expect(kidProfile?.stars == 3)
 
+        // The app refreshes from the server before acting on a chore, so the stale
+        // session should see the new due date once it reloads.
+        await secondSession.session.reloadFamilyDataForTesting(familyId: family.id)
         let secondLocalChore = try #require(secondSession.choresViewModel.chores.first(where: { $0.id == chore.id }))
         #expect(secondLocalChore.dueDate(for: kid.id) == expectedNextDueDate)
     }

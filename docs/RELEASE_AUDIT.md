@@ -78,8 +78,8 @@ Priority key: **Blocker** = must fix before any (re)release; **High** = before n
 **S-5 · Chore photo URLs are bearer URLs — NEEDS ATTENTION · Medium**
 - Download URLs (with token) are saved on submissions/history; anyone with the URL can view a child's photo indefinitely. Prefer storing the Storage path and fetching with rules-checked `getData`, or revoke tokens on deletion.
 
-**S-6 · Firebase config mismatch — NEEDS ATTENTION · Medium**
-- `GoogleService-Info.plist` has `BUNDLE_ID = iOS-App` but the app is `com.rezpointinc.chorequest`; it is also gitignored yet tracked. Register the real bundle ID in Firebase, regenerate the plist, restrict the API key to the iOS bundle, and consider App Check.
+**S-6 · Firebase config mismatch — FIXED in repo · remaining: Medium**
+- `GoogleService-Info.plist` now comes from an iOS app registered as `com.rezpointinc.chorequest` (was `BUNDLE_ID = iOS-App`), and the Google Sign-In URL scheme in `Info.plist` matches the new `REVERSED_CLIENT_ID`. Remaining: restrict the API key to the iOS bundle ID in Google Cloud Console and consider App Check. Keep the old Firebase iOS app registered until builds using it are retired.
 
 **S-7 · Email/password provider enabled with no UI — NEEDS ATTENTION · Low**
 - Anyone with the public API key can create email accounts (I did, for this test). Disable the provider when not testing, or enable email-enumeration protection.

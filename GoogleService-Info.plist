@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CLIENT_ID</key>
-	<string>775426598367-hs28ibg8lgrin9q3lnj8ti3b7rm5cuit.apps.googleusercontent.com</string>
+	<string>775426598367-utb35u0i7qqejq1lptqollbg43gtah4c.apps.googleusercontent.com</string>
 	<key>REVERSED_CLIENT_ID</key>
-	<string>com.googleusercontent.apps.775426598367-hs28ibg8lgrin9q3lnj8ti3b7rm5cuit</string>
+	<string>com.googleusercontent.apps.775426598367-utb35u0i7qqejq1lptqollbg43gtah4c</string>
 	<key>API_KEY</key>
 	<string>AIzaSyDB50-qTK_O1AU0liLkjj50uP_E-Tz5pgs</string>
 	<key>GCM_SENDER_ID</key>
@@ -13,7 +13,7 @@
 	<key>PLIST_VERSION</key>
 	<string>1</string>
 	<key>BUNDLE_ID</key>
-	<string>iOS-App</string>
+	<string>com.rezpointinc.chorequest</string>
 	<key>PROJECT_ID</key>
 	<string>chore-rewards-7c37c</string>
 	<key>STORAGE_BUCKET</key>
@@ -29,6 +29,6 @@
 	<key>IS_SIGNIN_ENABLED</key>
 	<true></true>
 	<key>GOOGLE_APP_ID</key>
-	<string>1:775426598367:ios:4226cfe641b73a2776106a</string>
+	<string>1:775426598367:ios:f3169871913a860e76106a</string>
 </dict>
 </plist>

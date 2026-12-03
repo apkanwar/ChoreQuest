@@ -51,6 +51,10 @@ final class AppSessionViewModel: ObservableObject {
     @Published private(set) var giftCardVaultItems: [GiftCardVaultItem] = []
     @Published private(set) var choreBonusValues: ChoreBonusValues = .empty
     @Published var errorMessage: String?
+    /// The device's notification permission, as last read (see refreshNotificationPermission()).
+    @Published private(set) var notificationPermission: PushNotificationService.Permission = .notDetermined
+    /// True when the app should explain notifications before iOS asks for permission.
+    @Published private(set) var isNotificationPrimerPending = false
     @Published var infoMessage: String?
 
     private let authService: AuthService
@@ -1094,6 +1098,49 @@ final class AppSessionViewModel: ObservableObject {
         for i in updated.indices { updated[i].paused = paused }
         choresViewModel.replace(chores: updated)
     }
+
+    // MARK: - Notification permission
+
+    /// Whether to show the notification explanation now. Waits until the user is in their
+    /// family and any parent onboarding is finished, so it never interrupts setup.
+    var shouldShowNotificationPrimer: Bool {
+        guard isNotificationPrimerPending, !isParentOnboardingActive else { return false }
+        switch state {
+        case .parent, .kid:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// "Turn On Notifications": now show the iOS permission prompt.
+    func acceptNotificationPrimer() {
+        isNotificationPrimerPending = false
+        requestNotificationPermission()
+    }
+
+    /// "Not Now": don't show the iOS prompt, so the user can still say yes later.
+    /// The explanation is offered again after a while.
+    func declineNotificationPrimer() {
+        guard isNotificationPrimerPending else { return }
+        isNotificationPrimerPending = false
+        UserDefaults.standard.set(Date(), forKey: Self.notificationPrimerDeclinedAtKey)
+    }
+
+    /// Shows the iOS permission prompt if it hasn't been answered, then registers.
+    /// Used by the explanation screen and by the Notifications row in Settings.
+    func requestNotificationPermission() {
+        pushService.requestPermissionAndRegister { [weak self] _ in
+            Task { await self?.refreshNotificationPermission() }
+        }
+    }
+
+    func refreshNotificationPermission() async {
+        notificationPermission = await pushService.currentPermission()
+        if notificationPermission != .notDetermined {
+            isNotificationPrimerPending = false
+        }
+    }
 }
 
 private extension AppSessionViewModel {
@@ -1520,10 +1567,34 @@ private extension AppSessionViewModel {
         }
     }
 
+    /// Registers for push notifications if the user already allowed them. If iOS hasn't asked
+    /// yet, shows NotificationPrimerView first instead of the system prompt, because iOS only
+    /// ever shows that prompt once. Never prompts on its own.
     private func registerPushNotificationsIfNeeded() {
         #if canImport(UIKit)
-        pushService.requestPermissionAndRegister()
+        Task {
+            let permission = await pushService.currentPermission()
+            notificationPermission = permission
+            switch permission {
+            case .allowed:
+                pushService.requestPermissionAndRegister()
+            case .denied:
+                isNotificationPrimerPending = false
+            case .notDetermined:
+                isNotificationPrimerPending = !wasNotificationPrimerDeclinedRecently
+            }
+        }
         #endif
+    }
+
+    private static let notificationPrimerDeclinedAtKey = "NotificationPrimer.declinedAt"
+    private static let notificationPrimerRetryInterval: TimeInterval = 14 * 24 * 60 * 60
+
+    private var wasNotificationPrimerDeclinedRecently: Bool {
+        guard let declinedAt = UserDefaults.standard.object(forKey: Self.notificationPrimerDeclinedAtKey) as? Date else {
+            return false
+        }
+        return Date().timeIntervalSince(declinedAt) < Self.notificationPrimerRetryInterval
     }
 
     private func reconcileOverdueChores(reportErrors: Bool) async -> OverdueChoreProcessingSummary {

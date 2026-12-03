@@ -51,7 +51,7 @@ All tests used **one throwaway email/password account** (`cq-audit-20261203@exam
 | LEGAL REVIEW | 7 |
 | NOT VERIFIED | 7 |
 
-Fixed on this branch (now PASS pending a build): F-1 … F-9 in §5.
+Fixed on this branch (now PASS pending a build): F-1 … F-12 in §5.
 
 ## 4. Detailed findings (not PASS)
 
@@ -134,11 +134,11 @@ Priority key: **Blocker** = must fix before any (re)release; **High** = before n
 
 **A-2 · Age rating / Kids category — LEGAL REVIEW** — see P-2.
 
-**A-3 · Orientation hack — NEEDS ATTENTION · Low**
-- `ChoreQuestApp` forces portrait via `UIDevice.setValue(_:forKey:"orientation")` (private KVC) while iPad advertises landscape. iPadOS 26 resizable windows ignore it. Remove and declare supported orientations.
+**A-3 · Orientation hack — FIXED on branch (F-10) · Low**
+- `ChoreQuestApp` forced portrait via `UIDevice.setValue(_:forKey:"orientation")` (private KVC) while iPad advertises landscape. iPadOS 26 resizable windows ignore it. Removed; iPhone is now declared portrait-only, iPad keeps all orientations. **iPad landscape layouts need testing.**
 
-**A-4 · Notification permission timing — NEEDS ATTENTION · Low**
-- Prompted with no context right after family setup and on every session load. Add a short explainer before the system prompt.
+**A-4 · Notification permission timing — FIXED on branch (F-11) · Low**
+- Was prompted with no context right after family setup and on every session load. Now an explanation screen comes first, and the iOS prompt shows only after "Turn On Notifications".
 
 ### Accessibility
 
@@ -147,7 +147,7 @@ Priority key: **Blocker** = must fix before any (re)release; **High** = before n
 
 ### Intellectual property
 
-**I-1 · Open-source notices — NEEDS ATTENTION · Low** — Firebase/GoogleSignIn (Apache-2.0), Stripe (MIT), gRPC, abseil, etc. Add an "Acknowledgements" screen or Settings bundle.
+**I-1 · Open-source notices — FIXED on branch (F-12) · Low** — Firebase/GoogleSignIn (Apache-2.0), Stripe (MIT), gRPC, abseil, LevelDB (BSD), nanopb (zlib), etc. now listed with full license texts on an Acknowledgements screen.
 **I-2 · Merchant logos — LEGAL REVIEW · Low** — Brand images are hot-linked from Giftbit's CDN; confirm Giftbit's reseller terms permit display.
 
 ### Engineering hygiene
@@ -187,6 +187,9 @@ Cookie banner / web tracking (native app, no web tracking) · ATT prompt (no tra
 | F-7 | Removed duplicate camera usage string with typo ("imags") from build settings; `Info.plist` is the single source. | `project.pbxproj` |
 | F-8 | Generic "Something went wrong" alert (was "Authentication Error" for everything); Firebase 12 `invalidCredential` / `requiresRecentLogin` mapping; accessibility label on gift card copy button; notification delegate set on main thread; removed a 30 s poll that fetched all submissions and discarded the result. | various |
 | F-9 | Stopped tracking `.DS_Store`, `DerivedData/`, `xcuserdata/`. | `.gitignore` |
+| F-10 | Removed the forced-portrait workaround (private `UIDevice` `orientation` KVC and the app-delegate orientation lock). iPhone is portrait-only in the build settings; iPad supports all orientations, as iPadOS 26 windows require. | `ChoreQuestApp.swift`, `project.pbxproj` |
+| F-11 | Notification explanation before the iOS prompt ("Turn On Notifications" / "Not Now", worded for parent or kid). Shown once the user is in a family and parent onboarding is finished; "Not Now" offers it again after 14 days. Launches no longer call `requestAuthorization` unless permission was already granted. New **Settings → Notifications** row shows On/Off and opens iOS Settings. | `NotificationPrimerView.swift`, `AppSessionViewModel.swift`, `PushNotificationService.swift`, `AppRootView.swift`, `SettingsView.swift` |
+| F-12 | **Acknowledgements** screen (Settings and About) listing all 18 Swift packages with their license texts, fetched at the pinned revisions. Regenerate with `python3 scripts/generate_acknowledgements.py` after changing packages. | `AcknowledgementsView.swift`, `AcknowledgementsData.swift`, `scripts/generate_acknowledgements.py` |
 
 ## 6. Before merging
 

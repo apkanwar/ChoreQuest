@@ -1,8 +1,10 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @EnvironmentObject private var session: AppSessionViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var displayNameDraft: String = ""
     @State private var familyNameDraft: String = ""
@@ -22,6 +24,9 @@ struct SettingsView: View {
                 if session.currentFamily != nil && session.profile?.role == .parent {
                     vacationSection
                 }
+                if session.currentFamily != nil {
+                    notificationsSection
+                }
                 aboutSection
                 actionsSection
             }
@@ -29,6 +34,13 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .interactiveDismissDisabled(session.isProcessing)
             .onAppear { syncDrafts() }
+            .task { await session.refreshNotificationPermission() }
+            .onChange(of: scenePhase) { _, phase in
+                // Pick up a change made in iOS Settings when the user comes back.
+                if phase == .active {
+                    Task { await session.refreshNotificationPermission() }
+                }
+            }
             .onChange(of: session.profile) { _, _ in
                 syncDrafts()
             }
@@ -169,12 +181,46 @@ private extension SettingsView {
         }
     }
     
+    var notificationsSection: some View {
+        Section {
+            switch session.notificationPermission {
+            case .allowed:
+                LabeledContent("Notifications", value: "On")
+                Button("Manage in iOS Settings", action: openNotificationSettings)
+            case .denied:
+                LabeledContent("Notifications", value: "Off")
+                Button("Turn On in iOS Settings", action: openNotificationSettings)
+            case .notDetermined:
+                Button("Turn On Notifications") {
+                    session.requestNotificationPermission()
+                }
+            }
+        } header: {
+            Text("Notifications")
+        } footer: {
+            Text(session.profile?.role == .kid
+                 ? "Get notified when a parent reviews your chores."
+                 : "Get notified when your kids send in chores for review.")
+        }
+    }
+
+    func openNotificationSettings() {
+        // Uses UIApplication directly: this app's openURL action opens web links in an in-app browser.
+        guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
     var aboutSection: some View {
         Section("About") {
             NavigationLink {
                 AboutView()
             } label: {
                 Label("About", systemImage: "info.circle")
+            }
+            NavigationLink {
+                AcknowledgementsView()
+            } label: {
+                Label("Acknowledgements", systemImage: "heart.text.square")
             }
             Link(destination: LegalLinks.privacyPolicy) {
                 Label("Privacy Policy", systemImage: "hand.raised")

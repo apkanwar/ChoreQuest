@@ -40,6 +40,23 @@ struct AppRootView: View {
                 }
             }
         }
+        .overlay {
+            // Shown as an overlay rather than a sheet so it can't collide with other
+            // presentations (onboarding, settings). See NotificationPrimerView.
+            if session.shouldShowNotificationPrimer {
+                ZStack {
+                    Color.black.opacity(0.3)
+                        .ignoresSafeArea()
+                    NotificationPrimerView(
+                        role: session.profile?.role,
+                        onTurnOn: session.acceptNotificationPrimer,
+                        onNotNow: session.declineNotificationPrimer
+                    )
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut, value: session.shouldShowNotificationPrimer)
         .alert(
             "Something went wrong",
             isPresented: Binding(get: { session.shouldPresentGlobalErrorAlert }, set: { _ in session.errorMessage = nil })

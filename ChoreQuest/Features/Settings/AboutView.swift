@@ -71,6 +71,9 @@ struct AboutView: View {
                         openURL(termsOfUse)
                     }
                 }
+                NavigationLink("Acknowledgements") {
+                    AcknowledgementsView()
+                }
             }
 
             Section("Support") {

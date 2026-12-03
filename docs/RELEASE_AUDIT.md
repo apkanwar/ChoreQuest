@@ -87,6 +87,8 @@ Priority key: **Blocker** = must fix before any (re)release; **High** = before n
 **S-8 · Data races and cost — NEEDS ATTENTION · Medium**
 - `saveChores`/`saveRewards` overwrite the whole collection 400 ms after any local edit and delete documents not in the local list (two parents editing → lost data; overwrites server-advanced due dates). Request polling (250 ms × 45 s) without idempotency keys can double-submit on retry. Unbounded history/ledger/submission queries. Move to per-document writes and snapshot listeners.
 
+**Rules update (this branch, not yet deployed):** `firebase/firestore.rules` and `firebase/storage.rules` now contain hardened rules that address S-1, S-2 (access part), S-4 (vault writes), open invite listing, and fully open Storage. Membership comes only from `families/{fid}.members`; users can't promote themselves to parent or raise their own stars; invites are parent-only; Storage is limited to family members' chore photos (images under 10 MB). `firebase/rules-tests/rules.test.mjs` runs 24 emulator tests: all pass on the new rules; 12 attack tests fail on the previously deployed rules. **Before deploying:** confirm the `joinFamily` Cloud Function writes `role` and `familyId` to the joining user's document (the app's mock does), and test join, create-family and photo upload on a device against the deployed rules.
+
 ### Privacy
 
 **P-1 · Privacy policy does not match the app — NEEDS ATTENTION · High**

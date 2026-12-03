@@ -6,6 +6,7 @@
 # (functions code, .env files, service-account keys) stays ignored.
 !/firebase/firestore.rules
 !/firebase/storage.rules
+!/firebase/rules-tests/
 /firebase-debug.log
 /firebase.json
 # macOS / Xcode local state

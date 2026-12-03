@@ -1,8 +1,36 @@
 rules_version = '2';
+
+// Hardened Storage rules (see docs/RELEASE_AUDIT.md).
+// The previous rules allowed anyone, even signed out, to read, upload,
+// overwrite and delete every file.
+//
+// The app stores only chore proof photos, at:
+//   families/{familyId}/submissions/{submissionId}/evidence-{submissionId}.jpg
+// Access is limited to members of that family, using the same membership
+// source as the Firestore rules (families/{familyId}.members).
+//
+// NOTE: Reading Firestore from Storage rules needs a one-time permission grant;
+// the Firebase console offers it when these rules are published.
+
 service firebase.storage {
   match /b/{bucket}/o {
-    match /{document=**} {
-      allow read, write;
+    function isFamilyMember(familyId) {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/families/$(familyId))
+        && firestore.get(/databases/(default)/documents/families/$(familyId)).data.members.hasAny([request.auth.uid]);
+    }
+
+    match /families/{familyId}/submissions/{submissionId}/{fileName} {
+      allow read: if isFamilyMember(familyId);
+      allow create, update: if isFamilyMember(familyId)
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+      allow delete: if isFamilyMember(familyId);
+    }
+
+    // Everything else is closed.
+    match /{allPaths=**} {
+      allow read, write: if false;
     }
   }
 }

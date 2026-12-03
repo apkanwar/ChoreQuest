@@ -4,6 +4,7 @@ struct CreateFamilySheet: View {
     var onSubmit: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var familyName: String = ""
+    @State private var confirmedParentOrGuardian = false
     @EnvironmentObject private var session: AppSessionViewModel
 
     var body: some View {
@@ -12,6 +13,14 @@ struct CreateFamilySheet: View {
                 Section("Family Name") {
                     TextField("McDonald", text: $familyName)
                         .textInputAutocapitalization(.words)
+                }
+
+                Section {
+                    Toggle(isOn: $confirmedParentOrGuardian) {
+                        Text("I'm a parent or guardian and at least 18 years old")
+                    }
+                } footer: {
+                    Text(LegalLinks.createFamilyNotice)
                 }
             }
             .navigationTitle("Create Family")
@@ -36,7 +45,10 @@ struct CreateFamilySheet: View {
                     } label: {
                         ToolbarConfirmationCheckmark()
                     }
-                    .disabled(familyName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(
+                        familyName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || !confirmedParentOrGuardian
+                    )
                     .tint(Color.blue)
                     .buttonStyle(.glassProminent)
                     .accessibilityLabel("Create")
@@ -108,10 +120,10 @@ struct JoinFamilySheet: View {
             .alert("Join another family?", isPresented: $showJoinWarning) {
                 Button("Cancel", role: .cancel) {}
                 Button("Join", role: .destructive) {
-                    // Leave current family first (this will also delete it if this user is the last parent)
-                    session.leaveCurrentFamily()
+                    // Leave the current family first (this deletes it if this user is the last
+                    // parent), and only then join, so the two requests can't race.
                     let trimmed = joinCode.trimmingCharacters(in: .whitespacesAndNewlines)
-                    onSubmit(trimmed)
+                    session.leaveCurrentFamilyThenJoin(withCode: trimmed)
                     dismiss()
                 }
             } message: {

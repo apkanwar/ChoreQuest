@@ -571,7 +571,14 @@ final class FirebaseFirestoreService: FirestoreService {
             "ownerId": ownerUid,
             "members": [ownerUid],
             "state": FamilyState.active.rawValue,
-            "createdAt": FieldValue.serverTimestamp()
+            "createdAt": FieldValue.serverTimestamp(),
+            // Consent record: the creator confirmed they are a parent/guardian aged 18+
+            // and accepted this version of the Terms (CreateFamilySheet requires it).
+            "ownerAttestation": [
+                "parentOrGuardianAdult": true,
+                "termsVersion": LegalLinks.termsVersion,
+                "confirmedAt": FieldValue.serverTimestamp()
+            ]
         ]
         try await familyRef.setData(familyData)
 

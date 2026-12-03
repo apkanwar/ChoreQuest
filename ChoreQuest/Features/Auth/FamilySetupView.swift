@@ -43,6 +43,11 @@ struct FamilySetupView: View {
                     .padding()
                 }
                 .buttonStyle(.bordered)
+
+                Text("Kids: ask your parent or guardian for an invite code, then tap Join a Family.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
             .padding(.horizontal)
 

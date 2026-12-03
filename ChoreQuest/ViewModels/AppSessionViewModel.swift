@@ -738,24 +738,39 @@ final class AppSessionViewModel: ObservableObject {
     }
 
     func leaveCurrentFamily() {
-        guard var profile = self.profile, profile.familyId != nil else { return }
+        Task { _ = await performLeaveCurrentFamily() }
+    }
+
+    /// Leaves the current family and, only if that succeeded, joins the family for `code`.
+    func leaveCurrentFamilyThenJoin(withCode code: String) {
         Task {
-            await setProcessing(true)
-            do {
-                try await firestoreService.leaveFamilyAndDeleteIfLastParent(user: profile)
-                profile.familyId = nil
-                profile.role = nil
-                profile.stars = 0
-                await MainActor.run {
-                    self.profile = profile
-                    self.currentFamily = nil
-                    self.clearFamilyData()
-                    self.state = .choosingRole(profile)
-                }
-            } catch {
-                handle(error)
+            if profile?.familyId != nil {
+                guard await performLeaveCurrentFamily() else { return }
             }
+            joinFamily(withCode: code)
+        }
+    }
+
+    /// Returns `true` if the user is no longer in a family afterwards.
+    @discardableResult
+    private func performLeaveCurrentFamily() async -> Bool {
+        guard var profile = self.profile, profile.familyId != nil else { return true }
+        await setProcessing(true)
+        do {
+            try await firestoreService.leaveFamilyAndDeleteIfLastParent(user: profile)
+            profile.familyId = nil
+            profile.role = nil
+            profile.stars = 0
+            self.profile = profile
+            self.currentFamily = nil
+            self.clearFamilyData()
+            self.state = .choosingRole(profile)
             await setProcessing(false)
+            return true
+        } catch {
+            handle(error)
+            await setProcessing(false)
+            return false
         }
     }
 

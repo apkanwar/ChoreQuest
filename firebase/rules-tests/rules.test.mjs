@@ -61,7 +61,7 @@ test('new user creates own profile', async () => {
 test('start a family: create family, become parent, create wallet', async () => {
   await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'users', 'founder'), { displayName: 'F' }));
   const db = as('founder');
-  await assertSucceeds(setDoc(doc(db, 'families', 'famNew'), { name: 'New', ownerId: 'founder', members: ['founder'], state: 'active', createdAt: serverTimestamp() }));
+  await assertSucceeds(setDoc(doc(db, 'families', 'famNew'), { name: 'New', ownerId: 'founder', members: ['founder'], state: 'active', createdAt: serverTimestamp(), ownerAttestation: { parentOrGuardianAdult: true, termsVersion: '2026-12-03', confirmedAt: serverTimestamp() } }));
   await assertSucceeds(setDoc(doc(db, 'users', 'founder'), { displayName: 'F', role: 'parent', familyId: 'famNew', lifetimeStars: deleteField() }, { merge: true }));
   await assertSucceeds(setDoc(doc(db, 'families', 'famNew', 'wallet', 'state'), { currencyCode: 'CAD', availableMinor: 0, updatedAt: serverTimestamp() }));
   await assertSucceeds(setDoc(doc(db, 'families', 'famNew', 'invites', 'inv'), { code: 'ZZZ999', role: 'kid', usedCount: 0 }));
@@ -156,8 +156,15 @@ test('cannot create a family containing other people or owned by someone else', 
   await assertFails(setDoc(doc(as(OUT), 'families', 'evil2'), { name: 'e', ownerId: PARENT, members: [OUT], state: 'active' }));
 });
 
-test('parent cannot change ownerId', async () => {
+test('parent cannot change ownerId or the owner attestation', async () => {
   await assertFails(updateDoc(doc(as(PARENT2), 'families', F), { ownerId: PARENT2 }));
+  await assertFails(updateDoc(doc(as(PARENT2), 'families', F), { ownerAttestation: { parentOrGuardianAdult: true, termsVersion: 'x', confirmedAt: serverTimestamp() } }));
+});
+
+test('family creation with a false or malformed attestation is rejected', async () => {
+  const db = as('founder2');
+  await assertFails(setDoc(doc(db, 'families', 'f2'), { name: 'n', ownerId: 'founder2', members: ['founder2'], state: 'active', ownerAttestation: { parentOrGuardianAdult: false, termsVersion: 'v', confirmedAt: serverTimestamp() } }));
+  await assertFails(setDoc(doc(db, 'families', 'f3'), { name: 'n', ownerId: 'founder2', members: ['founder2'], state: 'active', ownerAttestation: { parentOrGuardianAdult: true, termsVersion: 'v', confirmedAt: new Date(2000, 1, 1) } }));
 });
 
 test('kid cannot create an already-approved submission or one for someone else', async () => {

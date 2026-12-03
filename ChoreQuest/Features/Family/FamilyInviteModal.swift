@@ -66,6 +66,14 @@ struct FamilyInviteModal: View {
                 )
                 .textSelection(.enabled)
 
+            if role == .kid {
+                Text(LegalLinks.kidInviteNotice)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .tint(.primary)
+                    .multilineTextAlignment(.center)
+            }
+
             ShareLink(item: shareMessage, subject: Text(title)) {
                 Label("Share Invite", systemImage: "square.and.arrow.up")
                     .frame(maxWidth: .infinity)
